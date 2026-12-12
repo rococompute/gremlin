@@ -16,8 +16,16 @@ stage.mkdir(parents=True, exist_ok=True)
 sources.mkdir(exist_ok=True)
 opam = ["opam", "exec", "--switch=" + os.environ.get("KYKEON_SWITCH", "kykeon"), "--"]
 
-def run(*args, cwd=project):
-    subprocess.run(args, cwd=cwd, check=True)
+def run(*args, cwd=project, env=None):
+    subprocess.run(args, cwd=cwd, check=True, env=env)
+
+# Compile Kykeon's C stubs against the tender ABI Kykeon's own image uses
+# (its build/local-solo5 checkout, as unikernel/Makefile selects). The opam
+# switch's older header has no block view, rootfs page sharing or page return.
+build_env = dict(os.environ)
+local_header = kykeon / "build/local-solo5/include/hvt_abi.h"
+if "KYKEON_HVT_ABI_HEADER" not in build_env and local_header.is_file():
+    build_env["KYKEON_HVT_ABI_HEADER"] = str(local_header)
 
 # Use Kykeon's generated platform, device drivers, manifest and cross toolchain.
 # Keep the sibling checkout untouched, including its ordinary agent image.
@@ -71,7 +79,8 @@ text = dune.read_text()
 if text.count("tcpip.udp lx)") != 1:
     raise SystemExit("Kykeon's link dependencies changed")
 dune.write_text(text.replace("tcpip.udp lx)", "tcpip.udp lx mini_agent)"))
-run(*opam, "dune", "build", "--root", ".", "--profile", "release", "_build/solo5/agent.hvt", cwd=tree)
+run(*opam, "dune", "build", "--root", ".", "--profile", "release", "_build/solo5/agent.hvt", cwd=tree,
+    env=build_env)
 out = project / "_build"
 image = out / "mini-soma-agent.hvt"
 shutil.copy2(tree / "_build/solo5/agent.hvt", image.with_suffix(".tmp"))
