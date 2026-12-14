@@ -61,7 +61,7 @@ MINI_SOMA_CHECK=1 ../kykeon/scripts/agent.sh mini-soma-agent \
   --workspace-dir /path/to/app -- 'Run soma check main.soma and fix the failing proof.'
 ```
 
-For disposable Agora/Pantheon turns, set `MINI_SOMA_CHECK=1` in the
+For disposable Agora/Market turns, set `MINI_SOMA_CHECK=1` in the
 market worker's environment. Each mini-soma-agent guest then gets the
 checker alongside its assigned workspace.
 
