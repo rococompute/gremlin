@@ -1,3 +1,85 @@
+(** The restricted gremlin interprets the model's reply as a small typed tool
+    language over disclosed files. The properties below pin the two facts the
+    whole design relies on: the parser only ever produces the four tools, and
+    executing a tool only ever reads or replaces a disclosed entry, bounded to
+    32768 bytes. Model text is never executed. *)
+
+From Stdlib Require Import Strings.String.
+
+(** Replacing an entry by name preserves the set of disclosed names, so a
+    write cannot create, delete or rename files. *)
+Lemma map_fst_replace_preserves_names : forall (name text : string) (ws : list (string * string)),
+  List.map fst (List.map (fun pair => if same (fst pair) name then (name, text) else pair) ws)
+  = List.map fst ws.
+Proof.
+  intros name text ws. induction ws as [|[n t] ws IH]; simpl.
+  - reflexivity.
+  - destruct (same n name) eqn:E; simpl.
+    + apply String.eqb_eq in E. subst n. rewrite IH. reflexivity.
+    + rewrite IH. reflexivity.
+Qed.
+
+(** Executing any tool leaves the set of disclosed names unchanged. *)
+Theorem execute_preserves_file_names :
+  forall op ws ws' msg, execute op ws = (ws', msg) -> List.map fst ws' = List.map fst ws.
+Proof.
+  intros op ws ws' msg H.
+  unfold execute in H.
+  destruct op.
+  - inversion H; reflexivity.
+  - destruct (List.find (fun p => same (fst p) name) ws) eqn:E; simpl in H; inversion H; reflexivity.
+  - destruct (List.find (fun p => same (fst p) name) ws) eqn:E.
+    + destruct (Nat.leb (size text) 32768) eqn:Eb.
+      * simpl in H. inversion H; subst. apply map_fst_replace_preserves_names.
+      * simpl in H. inversion H; reflexivity.
+    + simpl in H. inversion H; reflexivity.
+  - inversion H; reflexivity.
+Qed.
+
+(** Reading a name that is not disclosed is refused, and the workspace is
+    unchanged. *)
+Theorem execute_unknown_read_is_rejected :
+  forall name ws, List.find (fun p => same (fst p) name) ws = None ->
+  execute (ReadFile name) ws = (ws, "Unknown disclosed file.").
+Proof.
+  intros name ws H. unfold execute. simpl. rewrite H. reflexivity.
+Qed.
+
+(** Writing a name that is not disclosed is refused, and the workspace is
+    unchanged. *)
+Theorem execute_unknown_write_is_rejected :
+  forall name text ws, List.find (fun p => same (fst p) name) ws = None ->
+  execute (WriteFile name text) ws = (ws, "Unknown disclosed file.").
+Proof.
+  intros name text ws H. unfold execute. simpl. rewrite H. reflexivity.
+Qed.
+
+(** An oversized write is refused without touching the workspace. *)
+Theorem execute_oversized_write_leaves_workspace :
+  forall name text ws ws' msg, Nat.leb (size text) 32768 = false ->
+  execute (WriteFile name text) ws = (ws', msg) -> ws' = ws.
+Proof.
+  intros name text ws ws' msg Hb H.
+  unfold execute in H.
+  destruct (List.find (fun p => same (fst p) name) ws) eqn:E.
+  - rewrite Hb in H. simpl in H. inversion H; reflexivity.
+  - inversion H; reflexivity.
+Qed.
+
+(** A successful write implies the replacement text was within the byte budget. *)
+Theorem execute_successful_write_is_within_budget :
+  forall name text ws ws', execute (WriteFile name text) ws = (ws', "Saved.") ->
+  Nat.leb (size text) 32768 = true.
+Proof.
+  intros name text ws ws' H.
+  unfold execute in H.
+  destruct (List.find (fun p => same (fst p) name) ws) eqn:E.
+  - destruct (Nat.leb (size text) 32768) eqn:Eb.
+    + reflexivity.
+    + inversion H.
+  - inversion H.
+Qed.
+
 Example refuse_command : parse_action (cat "```tool" (cat nl (cat "shell" (cat nl "```")))) = None.
 Proof. The rest follows. Qed.
 
