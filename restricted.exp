@@ -1,8 +1,9 @@
 (** The restricted gremlin interprets the model's reply as a small typed tool
     language over disclosed files. The properties below pin the two facts the
-    whole design relies on: the parser only ever produces the four tools, and
+    whole design relies on: the parser only ever produces the six verbs, and
     executing a tool only ever reads or replaces a disclosed entry, bounded to
-    32768 bytes. Model text is never executed. *)
+    32768 bytes. Search verbs never modify the workspace. Model text is never
+    executed. *)
 
 From Stdlib Require Import Strings.String.
 
@@ -34,6 +35,20 @@ Proof.
       * simpl in H. inversion H; reflexivity.
     + simpl in H. inversion H; reflexivity.
   - inversion H; reflexivity.
+  - inversion H; reflexivity.
+  - inversion H; reflexivity.
+Qed.
+
+(** Searching by name or by content never modifies the workspace. *)
+Theorem execute_find_leaves_workspace :
+  forall pattern ws ws' msg, execute (Find pattern) ws = (ws', msg) -> ws' = ws.
+Proof.
+  intros pattern ws ws' msg H. unfold execute in H. cbn in H. inversion H; reflexivity.
+Qed.
+Theorem execute_grep_leaves_workspace :
+  forall pattern ws ws' msg, execute (Grep pattern) ws = (ws', msg) -> ws' = ws.
+Proof.
+  intros pattern ws ws' msg H. unfold execute in H. cbn in H. inversion H; reflexivity.
 Qed.
 
 (** Reading a name that is not disclosed is refused, and the workspace is
@@ -98,4 +113,17 @@ Proof. The rest follows. Qed.
 
 Example reject_second_tool :
   parse_action (String.concat nl ["```tool"; "list"; "```"; "```tool"; "submit"; "```"]) = None.
+Proof. The rest follows. Qed.
+
+Example find_lists_matching_names :
+  execute (Find "b") [("aba", "x"); ("cdc", "y")] = ([("aba", "x"); ("cdc", "y")], "aba").
+Proof. The rest follows. Qed.
+
+Example grep_lists_files_containing_pattern :
+  execute (Grep "needle") [("a", "has needle here"); ("b", "nope")] =
+    ([("a", "has needle here"); ("b", "nope")], "a").
+Proof. The rest follows. Qed.
+
+Example empty_find_pattern_is_rejected :
+  parse_action (String.concat nl ["```tool"; "find"; ""; "```"]) = None.
 Proof. The rest follows. Qed.
