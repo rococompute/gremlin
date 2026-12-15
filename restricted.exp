@@ -8,3 +8,12 @@ Proof. The rest follows. Qed.
 Example preserve_other_files : execute (WriteFile "a" "new") [("b","old");("a","before")] =
   ([("b","old");("a","new")], "Saved.").
 Proof. The rest follows. Qed.
+
+Example punctuation_is_file_data :
+  parse_action (String.concat nl ["```tool"; "write"; "note"; "x | y > z"; "```"]) =
+    Some (WriteFile "note" "x | y > z").
+Proof. The rest follows. Qed.
+
+Example reject_second_tool :
+  parse_action (String.concat nl ["```tool"; "list"; "```"; "```tool"; "submit"; "```"]) = None.
+Proof. The rest follows. Qed.
