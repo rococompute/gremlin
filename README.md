@@ -21,7 +21,7 @@ python3 tests/image.py
 ```sh
 solo5="$HOME/.opam/kykeon/bin"
 "$solo5/solo5-vmnet" --no-dns --allow=192.168.105.1/32:1 -- \
-  "$solo5/solo5-hvt" --mem=4096 --block:rootfs=_build/rootfs.tar -- \
+  "$solo5/solo5-hvt" --mem=512 --block:rootfs=_build/rootfs.tar -- \
   _build/mini-soma-agent.hvt '--cmd=mini-soma-agent\ --version' \
   --ipv4-only=true --console=raw --stdin-null
 ```
@@ -35,9 +35,25 @@ Linux executable in a disposable build container and packages it with Bash and
 curl into Kykeon's `build/x86_64/mini-soma-agent.tar`. The workload runs under
 the x86 Solo5 kernel. Agora's thread launcher selects this disk for a Windows/WSL
 runner and adds the workspace, thread CLI and broker capability for that launch.
-The shared base image contains no run credentials. The x86 profile uses 2048
-MiB by default and honors an explicit `KYKEON_AGENT_MEMORY_MIB` override.
-The optional ARM checker overlay is currently ARM-only.
+The shared base image contains no run credentials. Build the compact kernels on a Linux x86_64 build host using the same Solo5 and
+lwIP trees as Kykeon's networked agent kernel:
+
+```sh
+make -C kykeon/unikernel/x86_64 SOLO5="$SOLO5" LWIP="$LWIP" gremlin-kernels
+```
+
+Install both `gremlin.hvt` and `gremlin-offline.hvt` in the coordinator's
+`kykeon/build/x86_64/` beside the gremlin disk. The launcher selects the
+networked kernel when the guest needs a broker or thread inbox. Each compact
+gremlin reserves 512 MiB on ARM64 or 384 MiB on x86_64. An explicit
+`KYKEON_AGENT_MEMORY_MIB` overrides the reservation. Older installations
+with only general-layout images retain their previous defaults.
+The optional Soma checker overlay is available on ARM64.
+
+Run `python3 tests/compact_thread.py HOST` from this repository to exercise a
+registered host with a deterministic broker. The test boots the guest, issues a
+shell command, calls the thread inbox with its separate credential, and waits
+for submission.
 
 ## Developing a Soma unikernel application
 

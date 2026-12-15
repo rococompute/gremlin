@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Link the checked Soma entry into an isolated Kykeon/Solo5 build tree."""
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 project = Path(__file__).resolve().parents[1]
 kykeon = Path(os.environ.get("KYKEON", project.parent / "kykeon")).resolve()
@@ -79,12 +81,21 @@ text = dune.read_text()
 if text.count("tcpip.udp lx)") != 1:
     raise SystemExit("Kykeon's link dependencies changed")
 dune.write_text(text.replace("tcpip.udp lx)", "tcpip.udp lx mini_agent)"))
+# Keep low addresses for fixed-address thread tools. Leave a 1 MiB guard
+# between the user-memory grant and the first kernel segment.
+text_start = 384 << 20
+manifest = tree / "mirage/manifest.json"
+devices = json.loads(manifest.read_text())
+guest, = [d for d in devices["devices"] if d["type"] == "USER_MEMORY" and d["name"] == "guest"]
+guest["size"] = text_start - (1 << 20) - guest["address"]
+manifest.write_text(json.dumps(devices) + "\n")
+rules = dune.read_text()
+if rules.count("solo5-text-start=0xc0000000") != 1:
+    raise SystemExit("unexpected Kykeon ARM kernel link layout")
+dune.write_text(rules.replace("solo5-text-start=0xc0000000", f"solo5-text-start={text_start:#x}"))
 run(*opam, "dune", "build", "--root", ".", "--profile", "release", "_build/solo5/agent.hvt", cwd=tree,
     env=build_env)
 out = project / "_build"
-image = out / "mini-soma-agent.hvt"
-shutil.copy2(tree / "_build/solo5/agent.hvt", image.with_suffix(".tmp"))
-image.with_suffix(".tmp").replace(image)
 overlay = out / "linux-root"
 if not (overlay / "usr/bin/mini-soma-effect").is_file():
     raise SystemExit("Build the guest tools with scripts/build-guest first")
@@ -95,3 +106,12 @@ disk.mkdir(exist_ok=True)
 run("rsync", "-a", "--delete-excluded", "--exclude=/usr/bin/mini-soma-agent",
     "--exclude=/bin/bash", "--exclude=/usr/bin/bash", str(overlay) + "/", str(disk) + "/")
 run(kykeon / "scripts/mkrootfs.sh", out / "rootfs.tar", str(disk) + "=/")
+# Publish the new layout after the accompanying root disk is ready. Keep
+# the established image name usable by direct Solo5 callers.
+with tempfile.TemporaryDirectory(dir=out) as temp:
+    kernel = Path(temp) / "mini-soma-agent-compact.hvt"
+    shutil.copy2(tree / "_build/solo5/agent.hvt", kernel)
+    kernel.replace(out / kernel.name)
+    alias = Path(temp) / "mini-soma-agent.hvt"
+    alias.symlink_to(kernel.name)
+    alias.replace(out / alias.name)

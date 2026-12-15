@@ -15,7 +15,7 @@ container run --rm --arch amd64 -v "$stage:/stage" debian:trixie-slim sh -ec '
   cd /tmp/project
   dune build --profile release
   root=/stage/root
-  mkdir -p "$root/dev" "$root/proc" "$root/usr/bin" "$root/tmp" "$root/etc" "$root/home/agent/work"
+  mkdir -p "$root/dev" "$root/proc" "$root/usr/bin" "$root/tmp" "$root/etc/kykeon" "$root/home/agent/work"
   cp _build/default/soma_main.exe "$root/usr/bin/mini-soma-agent"
   for exe in /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do cp -L --parents "$exe" "$root"; done
   ln -s bash "$root/bin/sh"

@@ -56,7 +56,11 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
     (fun _ => ready (if ok then 0 else 256)) in
   let run := fun task =>
     sequence (guest.Vfs.write_file inbox "") (fun _ =>
-    let worker := guest.Kernel.start_init ["/usr/bin/mini-soma-effect"] env cwd tty true in
+    (* The helper runs on one domain. Avoid reserving minor heaps for idle
+       domains inside the compact user-memory window. *)
+    let worker_env := match lookup_env "OCAMLRUNPARAM" env with
+      | None => "OCAMLRUNPARAM=d=1" :: env | Some _ => env end in
+    let worker := guest.Kernel.start_init ["/usr/bin/mini-soma-effect"] worker_env cwd tty true in
     let finish (ok : bool) message := sequence (guest.Vfs.write_file inbox stop_worker) (fun _ =>
       asyncio.bind worker (fun code => report (ok && Nat.eqb code 0) message)) in
     run_with_prompt guest_prompt (fun h next => asyncio.bind (operation "Q" (query_payload (fun key => lookup_env key env) h) worker) next)

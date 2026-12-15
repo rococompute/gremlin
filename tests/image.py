@@ -73,8 +73,8 @@ class Broker(BaseHTTPRequestHandler):
 
 def boot(disk, port, cmd, expected=0, broker_env="MINI_SOMA_BROKER", model="test-model", dump="/home/agent/greeting", boot_args=()):
     argv = [tools / "solo5-vmnet", "--no-dns", f"--allow={gateway}/32:{port}", "--",
-            tools / "solo5-hvt", "--mem=4096", f"--block:rootfs={disk}", "--",
-            project / "_build/mini-soma-agent.hvt", "--console=raw", "--stdin-null",
+            tools / "solo5-hvt", "--mem=512", f"--block:rootfs={disk}", "--",
+            project / "_build/mini-soma-agent-compact.hvt", "--console=raw", "--stdin-null",
             "--ipv4-only=true", "--timeout=60", "--cwd=/home/agent",
             f"--allow={gateway}:{port}", f"--env={broker_env}=http://{gateway}:{port}",
             f"--env=MINI_SOMA_OPENAI_MODEL={model}",
