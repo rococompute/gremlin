@@ -32,7 +32,7 @@ Definition deliver (base : string) (workspace : restricted.files) :=
 Fixpoint materialize (workspace : restricted.files) : unit :=
   match workspace with
   | [] => tt
-  | (name, text) :: rest => let _ := write_file name text in materialize rest
+  | (name, text) :: rest => sequence (write_file name text) (fun _ => materialize rest)
   end.
 
 (** Run a fixed program with fixed arguments and read its stdout and stderr
@@ -67,6 +67,8 @@ Definition run_log (workspace : restricted.files) :=
     let (_, output) := run_command "/usr/bin/jj" ["log"] "jj not available." in
     (workspace, output)).
 
+Definition note (text : string) : unit := system.prerr_endline (cat "gremlin: " text).
+
 Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
     (workspace : restricted.files) (history : conversation) :=
   match fuel with
@@ -74,25 +76,23 @@ Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
   | S remaining =>
     let '(ok, reply) := query history in
     if negb ok then (false, "Provider request failed.") else
+    let next updated observation := sequence (note observation) (fun _ =>
+      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])) in
     match restricted.parse_action reply with
     | Some restricted.Finish => deliver base workspace
     | Some (restricted.Check name) =>
-      let '(updated, observation) := run_check workspace name in
-      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+      let '(updated, observation) := run_check workspace name in next updated observation
     | Some restricted.Status =>
-      let '(updated, observation) := run_status workspace in
-      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+      let '(updated, observation) := run_status workspace in next updated observation
     | Some restricted.Log =>
-      let '(updated, observation) := run_log workspace in
-      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+      let '(updated, observation) := run_log workspace in next updated observation
     | Some restricted.Diff =>
-      turns remaining base original workspace
-        (history ++ [("assistant", reply); ("user", restricted.diff_original original workspace)])
+      next workspace (restricted.diff_original original workspace)
     | action =>
       let '(updated, observation) := match action with
         | None => (workspace, "Invalid tool or arguments.")
         | Some op => restricted.execute op workspace end in
-      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+      next updated observation
     end
   end.
 
