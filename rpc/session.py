@@ -75,9 +75,13 @@ class Session:
     def context(self):
         row = self.db.execute("SELECT body FROM memory").fetchone()
         entries = json.loads(row[0]) if row else []
+        recent = self.db.execute(
+            "SELECT substr(prompt, 1, 512) FROM turns WHERE mail IS NULL AND state != 'queued' ORDER BY rowid DESC LIMIT 4"
+        ).fetchall()
+        operator = "\n".join(row[0] for row in reversed(recent))
         return [
             dict(role="system", content=self.system),
-            dict(role="user", content="Continue the conversation."),
+            dict(role="user", content="Recent operator messages in chronological order:\n" + operator),
             *entries,
         ]
 
