@@ -36,6 +36,14 @@ Proof.
     + simpl in H. inversion H; reflexivity.
   - inversion H; reflexivity.
   - inversion H; reflexivity.
+  - destruct (List.find (fun p => same (fst p) name) ws) as [e | ] eqn:E.
+    + destruct (replace_first (patch_old (take_lines 32768 diff)) (patch_new (take_lines 32768 diff))
+          (take_lines 32768 (snd e))) as [l | ] eqn:R.
+      * destruct (Nat.leb (size (join_lines l)) 32768) eqn:B.
+        -- inversion H; subst. apply map_fst_replace_preserves_names.
+        -- inversion H; reflexivity.
+      * inversion H; reflexivity.
+    + inversion H; reflexivity.
   - inversion H; reflexivity.
 Qed.
 
@@ -49,6 +57,14 @@ Theorem execute_grep_leaves_workspace :
   forall pattern ws ws' msg, execute (Grep pattern) ws = (ws', msg) -> ws' = ws.
 Proof.
   intros pattern ws ws' msg H. unfold execute in H. cbn in H. inversion H; reflexivity.
+Qed.
+
+(** Patching an undisclosed name is refused, and the workspace is unchanged. *)
+Theorem execute_apply_patch_unknown_name_is_rejected :
+  forall name diff ws, List.find (fun p => same (fst p) name) ws = None ->
+  execute (ApplyPatch name diff) ws = (ws, "Unknown disclosed file.").
+Proof.
+  intros name diff ws H. unfold execute. cbv beta zeta iota. rewrite H. reflexivity.
 Qed.
 
 (** Reading a name that is not disclosed is refused, and the workspace is
@@ -126,4 +142,21 @@ Proof. The rest follows. Qed.
 
 Example empty_find_pattern_is_rejected :
   parse_action (String.concat nl ["```tool"; "find"; ""; "```"]) = None.
+Proof. The rest follows. Qed.
+
+Example apply_patch_replaces_lines :
+  execute (ApplyPatch "f" (String.concat nl ["-old"; "+new"]))
+    [("f", String.concat nl ["a"; "old"; "b"])] =
+    ([("f", String.concat nl ["a"; "new"; "b"])], "Patched.").
+Proof. The rest follows. Qed.
+
+Example apply_patch_unmatched_context_is_rejected :
+  execute (ApplyPatch "f" (String.concat nl ["-nope"; "+x"]))
+    [("f", String.concat nl ["a"; "b"])] =
+    ([("f", String.concat nl ["a"; "b"])], "Patch context not found.").
+Proof. The rest follows. Qed.
+
+Example apply_patch_unknown_name :
+  execute (ApplyPatch "missing" (String.concat nl ["-old"; "+new"])) [("f", "text")] =
+    ([("f", "text")], "Unknown disclosed file.").
 Proof. The rest follows. Qed.

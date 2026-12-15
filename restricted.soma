@@ -7,7 +7,8 @@ Import agent.
 
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
-  | Find (pattern : string) | Grep (pattern : string) | Finish.
+  | Find (pattern : string) | Grep (pattern : string)
+  | ApplyPatch (name diff : string) | Finish.
 Definition arguments (s : string) :=
   match locate 0 nl s with
   | None => (s, None)
@@ -36,15 +37,65 @@ Definition parse_action (reply : string) : option tool :=
       | None => Some (Find pattern) | Some _ => None end
     | ("grep", Some pattern) => if same pattern "" then None else match locate 0 nl pattern with
       | None => Some (Grep pattern) | Some _ => None end
+    | ("apply_patch", Some args) => match arguments args with
+      | (name, Some diff) => if same name "" then None else Some (ApplyPatch name diff)
+      | _ => None end
     | _ => None end
   end.
 
-Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. submit takes no arguments and requests review. Only disclosed files are accessible.".
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a disclosed filename on the next line, then diff lines: a leading - removes a line, + adds a line, and a leading space is unchanged context. submit takes no arguments and requests review. Only disclosed files are accessible.".
 
 Definition contains (needle haystack : string) : bool :=
   match locate 0 needle haystack with Some _ => true | None => false end.
 Definition matching (pattern : string) (field : string * string -> string) (workspace : files) : string :=
   String.concat nl (List.map fst (List.filter (fun pair => contains pattern (field pair)) workspace)).
+
+(** Bounded line splitting. [fuel] caps the number of lines, so it is total
+    over any input; a file is at most 32768 bytes, hence at most 32768 lines. *)
+Fixpoint take_lines (fuel : nat) (text : string) : list string :=
+  match fuel with
+  | O => [text]
+  | S remaining => match locate 0 nl text with
+    | None => [text]
+    | Some i => slice 0 i text :: take_lines remaining (slice (S i) (size text) text)
+    end
+  end.
+Definition join_lines (lines : list string) : string := String.concat nl lines.
+Definition strip_marker (line : string) : string := slice 1 (size line) line.
+(** A diff line keeps context in both old and new; '-' lines only in old,
+    '+' lines only in new. Anything without a marker is treated as context. *)
+Fixpoint patch_old (lines : list string) : list string :=
+  match lines with
+  | [] => []
+  | line :: rest => if same (slice 0 1 line) "+" then patch_old rest
+    else strip_marker line :: patch_old rest
+  end.
+Fixpoint patch_new (lines : list string) : list string :=
+  match lines with
+  | [] => []
+  | line :: rest => if same (slice 0 1 line) "-" then patch_new rest
+    else strip_marker line :: patch_new rest
+  end.
+(** Replace the first occurrence of [old] with [new] in [lines]. *)
+Fixpoint strip_prefix (old lines : list string) : option (list string) :=
+  match old with
+  | [] => Some lines
+  | o :: rest => match lines with
+    | [] => None
+    | l :: ls => if same o l then strip_prefix rest ls else None
+    end
+  end.
+Fixpoint replace_first (old new lines : list string) : option (list string) :=
+  match lines with
+  | [] => None
+  | l :: ls => match strip_prefix old lines with
+    | Some suffix => Some (new ++ suffix)
+    | None => match replace_first old new ls with
+      | Some result => Some (l :: result)
+      | None => None
+      end
+    end
+  end.
 
 Definition execute (op : tool) (workspace : files) : files * string :=
   let get := fun name => List.find (fun pair => same (fst pair) name) workspace in
@@ -60,5 +111,15 @@ Definition execute (op : tool) (workspace : files) : files * string :=
       else (workspace, "File exceeds 32768 bytes.") end
   | Find pattern => (workspace, matching pattern fst workspace)
   | Grep pattern => (workspace, matching pattern snd workspace)
+  | ApplyPatch name diff => match get name with
+    | None => (workspace, "Unknown disclosed file.")
+    | Some entry =>
+      match replace_first (patch_old (take_lines 32768 diff)) (patch_new (take_lines 32768 diff))
+          (take_lines 32768 (snd entry)) with
+      | None => (workspace, "Patch context not found.")
+      | Some lines => if Nat.leb (size (join_lines lines)) 32768 then
+        (List.map (fun pair => if same (fst pair) name then (name, join_lines lines) else pair) workspace, "Patched.")
+        else (workspace, "File exceeds 32768 bytes.") end
+    end
   | Finish => (workspace, "Submitted.")
   end.
