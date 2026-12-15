@@ -1,0 +1,40 @@
+(** One request at a time on the authenticated RPC transport. Only this
+    guest performs inference and shell effects. The session owner journals
+    a tool call before sending the separate execute operation. *)
+Import agent.
+Import request.
+Import effects.
+Import platform.
+Import bindings.json.
+Import bindings.system.
+From Stdlib Require Import Lists.List.
+Import ListNotations.
+Require Soma.Host.
+From Corelib Require Import Extraction.
+Parameter read_line : unit -> string.
+Extract Constant read_line => "Stdlib.read_line".
+
+Definition working_message item :=
+  (text_field "role" item, text_field "content" item).
+
+Definition step (run_shell : string -> string) line :=
+  let cmd := json.Basic.from_string line in
+  let op := text_field "op" cmd in
+  if same op "shell" then obj [("output", quoted (run_shell (text_field "command" cmd)))]
+  else if same op "model" then
+    let history := List.map working_message (json.Basic.Util.to_list (field "context" cmd)) in
+    prepare_context (fun h next => next (query h)) history (fun context =>
+      let '(ok, reply) := query context in
+      if ok then match command_of reply with
+      | Some command => obj [("command",quoted command);("context",messages context)]
+      | None => obj [("answer",quoted reply);("context",messages context)]
+      end else obj [("error",quoted reply)])
+  else obj [("error",quoted "Unknown chat worker operation")].
+
+Definition worker (run_shell : string -> string) :=
+  match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
+  | None | Some "trusted" => Host.forever (fun _ =>
+      let line := recover read_line (fun _ => system.exit 0) in
+      system.print_endline (recover (fun _ => step run_shell line)
+        (fun error => obj [("error",quoted (system.Printexc.to_string error))]))) tt
+  | _ => system.exit 1 end.

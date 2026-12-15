@@ -93,6 +93,9 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
   match lookup_env "MINI_SOMA_TRUST" env, argv with
   | Some "untrusted", ["/usr/bin/mini-soma-restricted"; "--restricted-v1"] =>
       guest.Kernel.start_init ["/usr/bin/mini-soma-restricted"] env cwd tty true
+  | None, ["/usr/bin/gizmo-rpc"; "/usr/bin/mini-soma-effect"; "--rpc-worker"]
+  | Some "trusted", ["/usr/bin/gizmo-rpc"; "/usr/bin/mini-soma-effect"; "--rpc-worker"] =>
+      guest.Kernel.start_init argv env cwd tty true
   | None, ["/usr/bin/inbox-tui"; "/usr/bin/mini-soma-effect"; "--market-request"]
   | Some "trusted", ["/usr/bin/inbox-tui"; "/usr/bin/mini-soma-effect"; "--market-request"] =>
       guest.Kernel.start_init argv env cwd tty true

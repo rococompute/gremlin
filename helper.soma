@@ -24,7 +24,9 @@ Definition service (state : unit) :=
       else (true, guest_shell body) in
     publish (cat (if ok then "1" else "0") result)).
 (** The resident market inbox starts one bounded task for each claimed request. *)
+Import chat.
 Definition main := match Host.argv tt with
+  | ["--rpc-worker"] => worker guest_shell
   | ["--market-request"; task] =>
     match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
     | None | Some "trusted" =>

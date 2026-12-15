@@ -250,3 +250,17 @@ python3 benchmark_kykeon.py --ipv4-only --live 3
 ```
 
 The guest build uses Apple Container to compile Soma's extracted OCaml project for Linux arm64. The Kykeon benchmark needs the sibling Kykeon checkout, its built agent image, Solo5's vmnet/HVT tools, and the vmnet gateway. The benchmark CLI accepts alternate paths and a gateway address. Each live invocation creates a private temporary rootfs, starts its own broker, checks the edited guest workspace and tears both down.
+
+## Kept chat over JSONL
+
+Run `./gremlin --mode rpc` from the conversation's workspace. Send one JSON
+object per line, for example `{"type":"prompt","id":"1","message":"Hello"}`.
+Clients can request `get_state`, `get_messages`, and `abort`. Each completed
+turn emits `agent_settled`. A stop ends the current turn at an operation boundary.
+An already dispatched shell command may still complete.
+
+Native RPC uses the selected provider and stores the transcript and compacted
+model context in the workspace's private `.gremlin-sessions/` directory.
+For a kept Agora guest, use `agora thread start ID --rpc` and
+`agora thread rpc ID`. The host journals conversation state and the guest
+performs model and shell operations under its existing grants.
