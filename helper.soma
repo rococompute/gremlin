@@ -1,9 +1,11 @@
-(** The Linux worker implements one primitive at a time. It never chooses a turn. *)
+(** The Linux worker serves the Solo5 entry or runs a single market assignment. *)
 Import effects.
 Import platform.
 Import bindings.system.
 Import agent.
 Import mailbox.
+From Stdlib Require Import Lists.List.
+Import ListNotations.
 From Corelib Require Import Extraction.
 Parameter rename_file : string -> string -> unit.
 Extract Constant rename_file => "Stdlib.Sys.rename".
@@ -21,4 +23,15 @@ Definition service (state : unit) :=
       query_body body
       else (true, guest_shell body) in
     publish (cat (if ok then "1" else "0") result)).
-Definition main := Host.forever service tt.
+(** The resident market inbox starts one bounded task for each claimed request. *)
+Definition main := match Host.argv tt with
+  | ["--market-request"; task] =>
+    match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
+    | None | Some "trusted" =>
+      run_task (fun history next => next (query history))
+        (fun command next => next (guest_shell command))
+        (fun ok message => sequence (system.print_endline message)
+          (fun _ => system.exit (if ok then 0 else 1))) task
+    | _ => system.exit 1 end
+  | [] => Host.forever service tt
+  | _ => system.exit 2 end.
