@@ -123,7 +123,7 @@ agora thread start "$id"
 agora thread pending "$id"
 ```
 
-The default guest broker route is `chatgpt`. Each `--disclose` authorizes the provider to see and propose edits to one tracked text file. Omitting the option starts with an empty file list. The goal also reaches the provider. A completed edit becomes a pending landing for independent review. See [the restricted profile controls](IMPROVEMENTS.md).
+The default guest broker route is `chatgpt`. Each `--disclose` authorizes the provider to see and propose edits to one tracked text file. Omitting the option starts with an empty file list. The goal also reaches the provider. A completed edit becomes a pending landing for independent review.
 
 For DeepSeek, set `MINI_SOMA_PROVIDER=deepseek` and `DEEPSEEK_API_KEY`. `DEEPSEEK_MODEL` defaults to `deepseek-flash`. Bash inherits a minimal environment, executes with the invoking user's filesystem permissions, and uses the workspace as HOME. The runner enforces a 30-second shell deadline, monitors the output file size, and returns up to 8 KiB of output per action. A submission records the model's decision to finish.
 

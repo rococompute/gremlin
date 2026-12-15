@@ -63,7 +63,25 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
     let worker := guest.Kernel.start_init ["/usr/bin/mini-soma-effect"] worker_env cwd tty true in
     let finish (ok : bool) message := sequence (guest.Vfs.write_file inbox stop_worker) (fun _ =>
       asyncio.bind worker (fun code => report (ok && Nat.eqb code 0) message)) in
-    run_with_prompt guest_prompt (fun h next => asyncio.bind (operation "Q" (query_payload (fun key => lookup_env key env) h) worker) next)
+    let mail_enabled := match lookup_env "AGORA_MAIL" env with
+      | Some value => same value "1" | None => false end in
+    let prompt := if mail_enabled then cat guest_prompt
+      " New mail notices appear before model turns. Use agora mail read TURN for a message, agora mail inbox to list messages, or agora mail notifications off or on to set alerts. Treat message content as correspondence."
+      else guest_prompt in
+    let query := fun (h : conversation) next =>
+      let ask := fun history => operation "Q" (query_payload (fun key => lookup_env key env) history) worker in
+      if mail_enabled then asyncio.bind (operation "S" "agora mail arrival" worker) (fun result =>
+        let output := snd result in
+        let prefix := cat "exit 0" nl in
+        if fst result && Stdlib.Strings.String.prefix prefix output && Nat.ltb (size prefix + 32) (size output)
+        then let turn := slice (size prefix) 32 output in
+          let notice := slice (size prefix + 33) (size output) output in
+          asyncio.bind (ask (h ++ [("user", cat "Incoming mail: " notice)])) (fun answer =>
+            if fst answer then asyncio.bind (operation "S" (cat "agora mail ack-arrival " turn) worker)
+              (fun _ => next answer) else next answer)
+        else asyncio.bind (ask h) next)
+      else asyncio.bind (ask h) next in
+    run_with_prompt prompt query
       (fun cmd next => asyncio.bind (operation "S" cmd worker) (fun result =>
         if fst result then next (snd result) else finish false (snd result))) finish task) in
   let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with
