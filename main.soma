@@ -17,11 +17,16 @@ Extract Constant realpath => "Unix.realpath".
 Parameter dirname : string -> string.
 Extract Constant dirname => "Stdlib.Filename.dirname".
 Definition run_native task :=
-  match configured_backend system.Sys.getenv_opt with
-  | ChatGPT None =>
-    let launcher := cat (dirname (realpath executable_name)) "/scripts/chatgpt" in
-    recover (fun _ => execve launcher (system.Array.of_list [launcher; task]) (getenv_all tt))
-      (fun error => finish false (cat "Cannot start the local ChatGPT broker: " (system.Printexc.to_string error)))
-  | _ => run_task (fun h k => k (query h)) (fun c k => k (shell c)) finish task
+  match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
+  | None | Some "trusted" =>
+    match configured_backend system.Sys.getenv_opt with
+    | ChatGPT None =>
+      let launcher := cat (dirname (realpath executable_name)) "/scripts/chatgpt" in
+      recover (fun _ => execve launcher (system.Array.of_list [launcher; task]) (getenv_all tt))
+        (fun error => finish false (cat "Cannot start the local ChatGPT broker: " (system.Printexc.to_string error)))
+    | _ => run_task (fun h k => k (query h)) (fun c k => k (shell c)) finish task
+    end
+  | Some "untrusted" => finish false "Untrusted providers are disabled in the native runner."
+  | Some _ => finish false "MINI_SOMA_TRUST must be trusted or untrusted."
   end.
 Definition main := launch run_native finish (Host.argv tt).

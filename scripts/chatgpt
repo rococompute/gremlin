@@ -17,7 +17,8 @@ agent = project / "main.exe"
 def main():
     if not agent.is_file():
         sys.exit("Build the native mini-soma-agent with ./build native first")
-    if len(sys.argv) == 1 or sys.argv[1] in ("--help", "--version"):
+    if (os.environ.get("MINI_SOMA_TRUST", "trusted") != "trusted"
+            or len(sys.argv) == 1 or sys.argv[1] in ("--help", "--version")):
         return subprocess.call([agent, *sys.argv[1:]])
     source = kykeon / "broker/auth-broker.py"
     if not source.is_file():

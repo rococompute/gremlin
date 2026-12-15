@@ -66,6 +66,11 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
     run_with_prompt guest_prompt (fun h next => asyncio.bind (operation "Q" (query_payload (fun key => lookup_env key env) h) worker) next)
       (fun cmd next => asyncio.bind (operation "S" cmd worker) (fun result =>
         if fst result then next (snd result) else finish false (snd result))) finish task) in
-  launch run report args.
+  let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with
+    | None | Some "trusted" => run task
+    | Some "untrusted" => report false "The restricted gremlin guest profile is not available yet."
+    | Some _ => report false "MINI_SOMA_TRUST must be trusted or untrusted."
+    end in
+  launch checked_run report args.
 
 Definition main := start_agent.

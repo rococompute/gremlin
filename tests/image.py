@@ -101,6 +101,9 @@ def main():
             port = broker.server_port
             version = boot(disk, port, "mini-soma-agent --version")
             assert "mini-soma-agent 0.1.0" in version and "0 system calls" in version
+            blocked = boot(disk, port, "mini-soma-agent test", 1,
+                           boot_args=["--env=MINI_SOMA_TRUST=untrusted"])
+            assert "restricted gremlin guest profile" in blocked and not turns and not errors, blocked
             failure = boot(project / "_build/rootfs.tar", port, "mini-soma-agent test", 1)
             assert "mini-soma.cap" in failure and not turns
             for broker_env in ("KYKEON_DEEPSEEK_BROKER", "MINI_SOMA_BROKER"):

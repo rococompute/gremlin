@@ -114,6 +114,8 @@ cd /path/to/disposable-checkout
 "$agent" 'Fix the failing test and run it.'
 ```
 
+Set `MINI_SOMA_TRUST=untrusted` to refuse task execution for an untrusted provider. The native CLI checks this before broker startup or model access. The Kykeon launcher also refuses this setting while a restricted guest profile is under development. The default is `trusted`, which permits model-directed shell actions.
+
 For DeepSeek, set `MINI_SOMA_PROVIDER=deepseek` and `DEEPSEEK_API_KEY`. `DEEPSEEK_MODEL` defaults to `deepseek-flash`. Bash inherits a minimal environment, executes with the invoking user's filesystem permissions, and uses the workspace as HOME. The runner enforces a 30-second shell deadline, monitors the output file size, and returns up to 8 KiB of output per action. A submission records the model's decision to finish.
 
 ## Use your ChatGPT subscription
