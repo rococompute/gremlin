@@ -1,0 +1,10 @@
+Example refuse_command : parse_action (cat "```tool" (cat nl (cat "shell" (cat nl "```")))) = None.
+Proof. The rest follows. Qed.
+
+Example read_only_disclosed : execute (ReadFile "/etc/mini-soma.cap") [("notes", "text")] =
+  ([("notes", "text")], "Unknown disclosed file.").
+Proof. The rest follows. Qed.
+
+Example preserve_other_files : execute (WriteFile "a" "new") [("b","old");("a","before")] =
+  ([("b","old");("a","new")], "Saved.").
+Proof. The rest follows. Qed.

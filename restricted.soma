@@ -1,0 +1,52 @@
+(** This interpreter has no file, process, environment or network bindings.
+    The host supplies the disclosed paths and their text. Model-supplied names
+    only select entries in that list. A write replaces one entry in memory. *)
+From Stdlib Require Import Lists.List.
+Import ListNotations.
+Import agent.
+
+Definition files := list (string * string).
+Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string) | Finish.
+Definition arguments (s : string) :=
+  match locate 0 nl s with
+  | None => (s, None)
+  | Some i => (slice 0 i s, Some (slice (S i) (size s) s))
+  end.
+Definition parse_action (reply : string) : option tool :=
+  let opening := cat "```tool" nl in
+  let closing := cat nl "```" in
+  if negb (Stdlib.Strings.String.prefix opening reply) then None else
+  let body := slice (size opening) (size reply) reply in
+  match locate 0 closing body with
+  | None => None
+  | Some n =>
+    let tail := slice (n + size closing) (size body) body in
+    if negb (same tail "" || same tail nl) then None else
+    match arguments (slice 0 n body) with
+    | ("list", None) => Some ListFiles
+    | ("submit", None) => Some Finish
+    | ("read", Some name) =>
+      if same name "" then None else match locate 0 nl name with
+      | None => Some (ReadFile name) | Some _ => None end
+    | ("write", Some args) => match arguments args with
+      | (name, Some text) => if same name "" then None else Some (WriteFile name text)
+      | _ => None end
+    | _ => None end
+  end.
+
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. submit takes no arguments and requests review. Only disclosed files are accessible.".
+
+Definition execute (op : tool) (workspace : files) : files * string :=
+  let get := fun name => List.find (fun pair => same (fst pair) name) workspace in
+  match op with
+  | ListFiles => (workspace, String.concat nl (List.map fst workspace))
+  | ReadFile name => match get name with
+    | Some entry => (workspace, snd entry)
+    | None => (workspace, "Unknown disclosed file.") end
+  | WriteFile name text => match get name with
+    | None => (workspace, "Unknown disclosed file.")
+    | Some _ => if Nat.leb (size text) 32768 then
+      (List.map (fun pair => if same (fst pair) name then (name,text) else pair) workspace, "Saved.")
+      else (workspace, "File exceeds 32768 bytes.") end
+  | Finish => (workspace, "Submitted.")
+  end.
