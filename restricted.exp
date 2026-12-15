@@ -83,6 +83,7 @@ Proof.
     + inversion H; reflexivity.
   - inversion H; reflexivity.
   - inversion H; reflexivity.
+  - inversion H; reflexivity.
 Qed.
 
 (** Searching by name or by content never modifies the workspace. *)

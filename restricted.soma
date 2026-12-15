@@ -11,7 +11,7 @@ Import agent.
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
   | Find (pattern : string) | Grep (pattern : string)
-  | ApplyPatch (patch : string) | Diff | Finish.
+  | ApplyPatch (patch : string) | Check (name : string) | Diff | Finish.
 Definition arguments (s : string) :=
   match locate 0 nl s with
   | None => (s, None)
@@ -41,11 +41,14 @@ Definition parse_action (reply : string) : option tool :=
     | ("grep", Some pattern) => if same pattern "" then None else match locate 0 nl pattern with
       | None => Some (Grep pattern) | Some _ => None end
     | ("apply_patch", Some patch) => if same patch "" then None else Some (ApplyPatch patch)
+    | ("check", Some name) =>
+      if same name "" then None else match locate 0 nl name with
+      | None => Some (Check name) | Some _ => None end
     | ("diff", None) => Some Diff
     | _ => None end
   end.
 
-Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a Codex-format patch on the remaining lines: *** Begin Patch, then *** Update File: NAME with @@ hunks (a leading - removes a line, + adds a line, a leading space is unchanged context), then *** End Patch. Only Update File is accepted; adding, deleting or moving files is refused. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a Codex-format patch on the remaining lines: *** Begin Patch, then *** Update File: NAME with @@ hunks (a leading - removes a line, + adds a line, a leading space is unchanged context), then *** End Patch. Only Update File is accepted; adding, deleting or moving files is refused. check takes a disclosed filename on the next line and runs the Soma checker on it, reporting its output. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
 
 Definition contains (needle haystack : string) : bool :=
   match locate 0 needle haystack with Some _ => true | None => false end.
@@ -213,6 +216,7 @@ Definition execute (op : tool) (workspace : files) : files * string :=
       | Patch_fail message => (workspace, message)
       end
     end
+  | Check name => (workspace, "Check is handled by the turn loop.")
   | Diff => (workspace, "Diff is handled by the turn loop.")
   | Finish => (workspace, "Submitted.")
   end.
