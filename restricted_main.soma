@@ -35,19 +35,18 @@ Fixpoint materialize (workspace : restricted.files) : unit :=
   | (name, text) :: rest => let _ := write_file name text in materialize rest
   end.
 
-(** Run a fixed program with fixed arguments and read its stdout as data. *)
+(** Run a fixed program with fixed arguments and read its stdout and stderr
+    back as data, so a failing check reports its diagnostics rather than only
+    the exit code. *)
 Definition run_command (prog : string) (args : list string) (fallback : string) : bool * string :=
-  match Host.spawn prog "" "" ["PATH=/usr/bin:/bin"] args with
-  | (true, (_, [pid; pipe])) =>
-    system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt)) (fun _ =>
+  temporary (fun log =>
+    match Host.start_logged prog log args with
+    | (true, (_, [pid])) =>
       match Host.wait_pid pid with
-      | (true, (_, ["exit"; "0"])) =>
-        match Host.sock_read pipe with
-        | (_, (_, ["bytes"; output])) => (true, output)
-        | _ => (true, "") end
-      | (true, (_, detail)) => (false, cat prog (cat ": " (String.concat " " detail)))
-      | _ => (false, cat "Could not run " prog) end)
-  | _ => (false, fallback) end.
+      | (true, (_, ["exit"; "0"])) => (true, read_file log)
+      | (true, (_, detail)) => (false, cat prog (cat ": " (cat (String.concat " " detail) (cat nl (read_file log)))))
+      | _ => (false, cat "Could not run " prog) end
+    | _ => (false, fallback) end).
 
 Definition run_check (workspace : restricted.files) (name : string) :=
   match List.find (fun pair => same (fst pair) name) workspace with
