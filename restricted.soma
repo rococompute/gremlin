@@ -1,6 +1,9 @@
 (** This interpreter has no file, process, environment or network bindings.
     The host supplies the disclosed paths and their text. Model-supplied names
-    only select entries in that list. A write replaces one entry in memory. *)
+    only select entries in that list. A write replaces one entry in memory.
+    apply_patch parses the Codex format with the same parser structure as
+    kykeon's shell_patch.soma, applied over the in-memory list instead of the
+    guest filesystem. *)
 From Stdlib Require Import Lists.List.
 Import ListNotations.
 Import agent.
@@ -8,7 +11,7 @@ Import agent.
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
   | Find (pattern : string) | Grep (pattern : string)
-  | ApplyPatch (name diff : string) | Diff | Finish.
+  | ApplyPatch (patch : string) | Diff | Finish.
 Definition arguments (s : string) :=
   match locate 0 nl s with
   | None => (s, None)
@@ -37,14 +40,12 @@ Definition parse_action (reply : string) : option tool :=
       | None => Some (Find pattern) | Some _ => None end
     | ("grep", Some pattern) => if same pattern "" then None else match locate 0 nl pattern with
       | None => Some (Grep pattern) | Some _ => None end
-    | ("apply_patch", Some args) => match arguments args with
-      | (name, Some diff) => if same name "" then None else Some (ApplyPatch name diff)
-      | _ => None end
+    | ("apply_patch", Some patch) => if same patch "" then None else Some (ApplyPatch patch)
     | ("diff", None) => Some Diff
     | _ => None end
   end.
 
-Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a disclosed filename on the next line, then diff lines: a leading - removes a line, + adds a line, and a leading space is unchanged context. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a Codex-format patch on the remaining lines: *** Begin Patch, then *** Update File: NAME with @@ hunks (a leading - removes a line, + adds a line, a leading space is unchanged context), then *** End Patch. Only Update File is accepted; adding, deleting or moving files is refused. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
 
 Definition contains (needle haystack : string) : bool :=
   match locate 0 needle haystack with Some _ => true | None => false end.
@@ -61,39 +62,55 @@ Fixpoint take_lines (fuel : nat) (text : string) : list string :=
     | Some i => slice 0 i text :: take_lines remaining (slice (S i) (size text) text)
     end
   end.
-Definition join_lines (lines : list string) : string := String.concat nl lines.
-Definition strip_marker (line : string) : string := slice 1 (size line) line.
-(** List the disclosed names whose current text differs from the original. *)
-Fixpoint changed_names (original current : files) : list string :=
-  match original with
-  | [] => []
-  | (name, original_text) :: rest =>
-    let current_text := List.find (fun pair => same (fst pair) name) current in
-    let changed := match current_text with
-      | Some (_, text) => negb (same original_text text)
-      | None => true
-      end in
-    if changed then name :: changed_names rest current else changed_names rest current
+Definition reverse {A} (xs : list A) := List.rev_append xs [].
+Definition lines (text : string) := take_lines 32768 text.
+Definition unlines (values : list string) := String.concat nl values.
+Definition drop_first (text : string) := slice 1 (size text) text.
+
+(** Codex apply_patch parsing, ported from kykeon's shell_patch.soma. *)
+Definition starts (prefix text : string) := Stdlib.Strings.String.prefix prefix text.
+Definition after (prefix text : string) := slice (size prefix) (size text - size prefix) text.
+Definition header (line : string) :=
+  starts "*** Add File:" line || starts "*** Update File:" line || starts "*** Delete File:" line.
+Fixpoint find_start (input : list string) : option (list string) :=
+  match input with
+  | [] => None
+  | line :: remaining => if same line "*** Begin Patch" then Some remaining else find_start remaining
   end.
-Definition diff_original (original current : files) : string :=
-  match changed_names original current with
-  | [] => "No changes."
-  | names => String.concat nl names
+Definition finish_operation (current : option (string * list string)) (output : list (string * list string)) :=
+  match current with None => output | Some (name, body) => (name, reverse body) :: output end.
+Fixpoint operations_go (input : list string) (current : option (string * list string))
+    (output : list (string * list string)) :=
+  match input with
+  | [] => reverse (finish_operation current output)
+  | line :: remaining =>
+    if starts "*** End Patch" line then reverse (finish_operation current output)
+    else if header line then operations_go remaining (Some (line, [])) (finish_operation current output)
+    else match current with
+      | Some (name, body) => operations_go remaining (Some (name, line :: body)) output
+      | None => operations_go remaining None output
+      end
   end.
-(** A diff line keeps context in both old and new; '-' lines only in old,
-    '+' lines only in new. Anything without a marker is treated as context. *)
-Fixpoint patch_old (lines : list string) : list string :=
-  match lines with
-  | [] => []
-  | line :: rest => if same (slice 0 1 line) "+" then patch_old rest
-    else strip_marker line :: patch_old rest
+Definition operations (input : list string) := operations_go input None [].
+Definition move_line (body : list string) :=
+  match body with
+  | line :: remaining => if starts "*** Move to:" line then (Some (after "*** Move to:" line), remaining) else (None, body)
+  | [] => (None, [])
   end.
-Fixpoint patch_new (lines : list string) : list string :=
-  match lines with
-  | [] => []
-  | line :: rest => if same (slice 0 1 line) "-" then patch_new rest
-    else strip_marker line :: patch_new rest
+Fixpoint hunks_go (body : list string) (current : list string) (output : list (list string)) :=
+  match body with
+  | [] => reverse (match current with [] => output | _ => reverse current :: output end)
+  | line :: remaining =>
+    if starts "@@" line then hunks_go remaining [] (match current with [] => output | _ => reverse current :: output end)
+    else if starts "*** End of File" line then hunks_go remaining current output
+    else hunks_go remaining (line :: current) output
   end.
+Definition hunks (body : list string) := hunks_go body [] [].
+Definition old_lines (hunk : list string) :=
+  reverse (List.fold_left (fun result line => if starts "+" line then result else (if same line "" then "" else drop_first line) :: result) hunk []).
+Definition new_lines (hunk : list string) :=
+  reverse (List.fold_left (fun result line => if starts "-" line then result else (if same line "" then "" else drop_first line) :: result) hunk []).
+
 (** Replace the first occurrence of [old] with [new] in [lines]. *)
 Fixpoint strip_prefix (old lines : list string) : option (list string) :=
   match old with
@@ -114,6 +131,65 @@ Fixpoint replace_first (old new lines : list string) : option (list string) :=
       end
     end
   end.
+Fixpoint apply_hunks (hs : list (list string)) (file_lines : list string) : option (list string) :=
+  match hs with
+  | [] => Some file_lines
+  | hunk :: rest => match replace_first (old_lines hunk) (new_lines hunk) file_lines with
+    | None => None
+    | Some result => apply_hunks rest result
+    end
+  end.
+
+Inductive patch_result := Patch_ok (workspace : files) | Patch_fail (message : string).
+Definition update_file (path : string) (body : list string) (workspace : files) : patch_result :=
+  match List.find (fun pair => same (fst pair) path) workspace with
+  | None => Patch_fail "Unknown disclosed file."
+  | Some entry =>
+    match apply_hunks (hunks body) (lines (snd entry)) with
+    | None => Patch_fail "Patch context not found."
+    | Some result =>
+      let text := unlines result in
+      if Nat.leb (size text) 32768 then
+        Patch_ok (List.map (fun pair => if same (fst pair) path then (path, text) else pair) workspace)
+      else Patch_fail "File exceeds 32768 bytes."
+    end
+  end.
+Definition apply_operation (op : string * list string) (workspace : files) : patch_result :=
+  let (name_header, body) := op in
+  if starts "*** Update File:" name_header then
+    match move_line body with
+    | (Some _, _) => Patch_fail "Cannot move files."
+    | (None, patch_body) => update_file (after "*** Update File: " name_header) patch_body workspace
+    end
+  else if starts "*** Add File:" name_header then Patch_fail "Cannot add new files."
+  else if starts "*** Delete File:" name_header then Patch_fail "Cannot delete files."
+  else Patch_fail "Unknown patch operation.".
+Fixpoint apply_operations (ops : list (string * list string)) (workspace : files) : patch_result :=
+  match ops with
+  | [] => Patch_ok workspace
+  | op :: rest => match apply_operation op workspace with
+    | Patch_ok ws => apply_operations rest ws
+    | Patch_fail message => Patch_fail message
+    end
+  end.
+
+(** List the disclosed names whose current text differs from the original. *)
+Fixpoint changed_names (original current : files) : list string :=
+  match original with
+  | [] => []
+  | (name, original_text) :: rest =>
+    let current_text := List.find (fun pair => same (fst pair) name) current in
+    let changed := match current_text with
+      | Some (_, text) => negb (same original_text text)
+      | None => true
+      end in
+    if changed then name :: changed_names rest current else changed_names rest current
+  end.
+Definition diff_original (original current : files) : string :=
+  match changed_names original current with
+  | [] => "No changes."
+  | names => String.concat nl names
+  end.
 
 Definition execute (op : tool) (workspace : files) : files * string :=
   let get := fun name => List.find (fun pair => same (fst pair) name) workspace in
@@ -129,15 +205,13 @@ Definition execute (op : tool) (workspace : files) : files * string :=
       else (workspace, "File exceeds 32768 bytes.") end
   | Find pattern => (workspace, matching pattern fst workspace)
   | Grep pattern => (workspace, matching pattern snd workspace)
-  | ApplyPatch name diff => match get name with
-    | None => (workspace, "Unknown disclosed file.")
-    | Some entry =>
-      match replace_first (patch_old (take_lines 32768 diff)) (patch_new (take_lines 32768 diff))
-          (take_lines 32768 (snd entry)) with
-      | None => (workspace, "Patch context not found.")
-      | Some lines => if Nat.leb (size (join_lines lines)) 32768 then
-        (List.map (fun pair => if same (fst pair) name then (name, join_lines lines) else pair) workspace, "Patched.")
-        else (workspace, "File exceeds 32768 bytes.") end
+  | ApplyPatch patch =>
+    match find_start (lines patch) with
+    | None => (workspace, "Patch context not found.")
+    | Some body => match apply_operations (operations body) workspace with
+      | Patch_ok ws => (ws, "Patched.")
+      | Patch_fail message => (workspace, message)
+      end
     end
   | Diff => (workspace, "Diff is handled by the turn loop.")
   | Finish => (workspace, "Submitted.")
