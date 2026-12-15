@@ -30,8 +30,8 @@ Qed.
 
 (** When the first query fails, the run returns the provider's message before calling the shell. *)
 Example provider_error_stops_before_shell :
-  run_task (fun _ next => next (false, "offline")) (fun _ _ => "unexpected shell")
-    (fun _ message => message) "task" = "offline".
+  drive (fun _ next => next (false, "offline")) (fun _ _ => "unexpected shell")
+    (fun _ message => message) 12 [("system", system_prompt); ("user", "task")] = "offline".
 Proof.
   Computing, we conclude that "offline" = "offline".
 Qed.

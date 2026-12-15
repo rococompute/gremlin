@@ -1,5 +1,7 @@
 From Stdlib Require Import Lists.List.
+From Stdlib Require Import Strings.Ascii.
 Import ListNotations.
+Import bindings.system.
 cat := Stdlib.Strings.String.append.
 slice := Stdlib.Strings.String.substring.
 size := Stdlib.Strings.String.length.
@@ -52,8 +54,30 @@ Definition drive {R : Type}
         else finish false reply)
     end.
 
+Definition unlimited_turns := 100000.
+Definition digit_value (c : Ascii.ascii) : option nat :=
+  let n := Ascii.nat_of_ascii c in
+  if Nat.leb 48 n && Nat.leb n 57 then Some (n - 48) else None.
+Fixpoint parse_decimal (digits : list Ascii.ascii) (acc : nat) : option nat :=
+  match digits with
+  | [] => Some acc
+  | c :: rest => match digit_value c with
+    | Some d => parse_decimal rest (Nat.add (Nat.mul acc 10) d)
+    | None => None
+    end
+  end.
+Definition configured_turn_limit : nat :=
+  match system.Sys.getenv_opt "MINI_SOMA_TURNS" with
+  | Some value => if same value "" then unlimited_turns else
+      match parse_decimal (Stdlib.Strings.String.list_ascii_of_string value) 0 with
+      | Some n => n
+      | None => unlimited_turns
+      end
+  | None => unlimited_turns
+  end.
+
 Definition run_with_prompt {R : Type} prompt query shell (finish : bool -> string -> R) task :=
-  drive query shell finish 12 [("system", prompt); ("user", task)].
+  drive query shell finish configured_turn_limit [("system", prompt); ("user", task)].
 
 Definition run_task {R : Type} query shell (finish : bool -> string -> R) task :=
   run_with_prompt system_prompt query shell finish task.
