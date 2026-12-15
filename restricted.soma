@@ -11,7 +11,7 @@ Import agent.
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
   | Find (pattern : string) | Grep (pattern : string)
-  | ApplyPatch (patch : string) | Check (name : string) | Diff | Finish.
+  | ApplyPatch (patch : string) | Check (name : string) | Diff | Status | Log | Finish.
 Definition arguments (s : string) :=
   match locate 0 nl s with
   | None => (s, None)
@@ -45,10 +45,12 @@ Definition parse_action (reply : string) : option tool :=
       if same name "" then None else match locate 0 nl name with
       | None => Some (Check name) | Some _ => None end
     | ("diff", None) => Some Diff
+    | ("status", None) => Some Status
+    | ("log", None) => Some Log
     | _ => None end
   end.
 
-Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a Codex-format patch on the remaining lines: *** Begin Patch, then *** Update File: NAME with @@ hunks (a leading - removes a line, + adds a line, a leading space is unchanged context), then *** End Patch. Only Update File is accepted; adding, deleting or moving files is refused. check takes a disclosed filename on the next line and runs the Soma checker on it, reporting its output. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and reports matching lines as NAME: line. apply_patch takes a Codex-format patch on the remaining lines: *** Begin Patch, then *** Update File: NAME with @@ hunks (a leading - removes a line, + adds a line, a leading space is unchanged context), then *** End Patch. Only Update File is accepted; adding, deleting or moving files is refused. check takes a disclosed filename on the next line and runs the Soma checker on the workspace, reporting its output. status runs jj status and log runs jj log to review changes against the workspace. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
 
 Definition contains (needle haystack : string) : bool :=
   match locate 0 needle haystack with Some _ => true | None => false end.
@@ -68,6 +70,22 @@ Fixpoint take_lines (fuel : nat) (text : string) : list string :=
 Definition reverse {A} (xs : list A) := List.rev_append xs [].
 Definition lines (text : string) := take_lines 32768 text.
 Definition unlines (values : list string) := String.concat nl values.
+(** grep reports matching lines as NAME: line, like the shell's grep/rg. *)
+Fixpoint grep_file (pattern name : string) (file_lines : list string) : list string :=
+  match file_lines with
+  | [] => []
+  | line :: rest => if contains pattern line then cat name (cat ": " line) :: grep_file pattern name rest else grep_file pattern name rest
+  end.
+Fixpoint grep_all (pattern : string) (workspace : files) : list string :=
+  match workspace with
+  | [] => []
+  | (name, text) :: rest => grep_file pattern name (lines text) ++ grep_all pattern rest
+  end.
+Definition grep_output (pattern : string) (workspace : files) : string :=
+  match grep_all pattern workspace with
+  | [] => ""
+  | matched => String.concat nl matched
+  end.
 Definition drop_first (text : string) := slice 1 (size text) text.
 
 (** Codex apply_patch parsing, ported from kykeon's shell_patch.soma. *)
@@ -207,7 +225,7 @@ Definition execute (op : tool) (workspace : files) : files * string :=
       (List.map (fun pair => if same (fst pair) name then (name,text) else pair) workspace, "Saved.")
       else (workspace, "File exceeds 32768 bytes.") end
   | Find pattern => (workspace, matching pattern fst workspace)
-  | Grep pattern => (workspace, matching pattern snd workspace)
+  | Grep pattern => (workspace, grep_output pattern workspace)
   | ApplyPatch patch =>
     match find_start (lines patch) with
     | None => (workspace, "Patch context not found.")
@@ -218,5 +236,7 @@ Definition execute (op : tool) (workspace : files) : files * string :=
     end
   | Check name => (workspace, "Check is handled by the turn loop.")
   | Diff => (workspace, "Diff is handled by the turn loop.")
+  | Status => (workspace, "Status is handled by the turn loop.")
+  | Log => (workspace, "Log is handled by the turn loop.")
   | Finish => (workspace, "Submitted.")
   end.

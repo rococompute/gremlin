@@ -25,28 +25,48 @@ Definition deliver (base : string) (workspace : restricted.files) :=
           | _ => (false, "Host did not accept the review.") end)
       | _ => (false, "Could not contact the thread inbox.") end)).
 
-(** Run the provisioned Soma checker on one disclosed file. The file's text is
-    written to a fixed path ending in .soma so the checker sees a .soma name,
-    then /usr/bin/soma check runs with its output read back as data. A missing
-    checker is reported, never a fallback to anything else. *)
-Definition check_path := "/tmp/kykeon-check.soma".
+(** Write each disclosed file to its workspace-relative path, so the project
+    checker and jj see the gremlin's edits on the guest filesystem. The guest
+    filesystem is an ephemeral per-run overlay; the reviewed host landing is
+    the only persistence. *)
+Fixpoint materialize (workspace : restricted.files) : unit :=
+  match workspace with
+  | [] => tt
+  | (name, text) :: rest => let _ := write_file name text in materialize rest
+  end.
+
+(** Run a fixed program with fixed arguments and read its stdout as data. *)
+Definition run_command (prog : string) (args : list string) (fallback : string) : bool * string :=
+  match Host.spawn prog "" "" ["PATH=/usr/bin:/bin"] args with
+  | (true, (_, [pid; pipe])) =>
+    system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt)) (fun _ =>
+      match Host.wait_pid pid with
+      | (true, (_, ["exit"; "0"])) =>
+        match Host.sock_read pipe with
+        | (_, (_, ["bytes"; output])) => (true, output)
+        | _ => (true, "") end
+      | (true, (_, detail)) => (false, cat prog (cat ": " (String.concat " " detail)))
+      | _ => (false, cat "Could not run " prog) end)
+  | _ => (false, fallback) end.
+
 Definition run_check (workspace : restricted.files) (name : string) :=
   match List.find (fun pair => same (fst pair) name) workspace with
   | None => (workspace, "Unknown disclosed file.")
-  | Some entry =>
-    system.Fun.protect (fun _ => system.Sys.remove check_path) (fun _ =>
-      sequence (write_file check_path (snd entry)) (fun _ =>
-        match Host.spawn "/usr/bin/soma" "" "" ["PATH=/usr/bin:/bin"] ["check"; check_path] with
-        | (true, (_, [pid; pipe])) =>
-          system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt)) (fun _ =>
-            match Host.wait_pid pid with
-            | (true, (_, ["exit"; "0"])) =>
-              match Host.sock_read pipe with
-              | (_, (_, ["bytes"; output])) => (workspace, output)
-              | _ => (workspace, "soma check produced no output.") end
-            | (true, (_, detail)) => (workspace, cat "soma check: " (String.concat " " detail))
-            | _ => (workspace, "Could not wait for soma check.") end)
-        | _ => (workspace, "soma checker not available.") end)) end.
+  | Some _ =>
+    sequence (materialize workspace) (fun _ =>
+      let (_, output) := run_command "/usr/bin/soma" ["check"; name] "soma checker not available." in
+      (workspace, output))
+  end.
+
+Definition run_status (workspace : restricted.files) :=
+  sequence (materialize workspace) (fun _ =>
+    let (_, output) := run_command "/usr/bin/jj" ["status"] "jj not available." in
+    (workspace, output)).
+
+Definition run_log (workspace : restricted.files) :=
+  sequence (materialize workspace) (fun _ =>
+    let (_, output) := run_command "/usr/bin/jj" ["log"] "jj not available." in
+    (workspace, output)).
 
 Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
     (workspace : restricted.files) (history : conversation) :=
@@ -59,6 +79,12 @@ Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
     | Some restricted.Finish => deliver base workspace
     | Some (restricted.Check name) =>
       let '(updated, observation) := run_check workspace name in
+      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+    | Some restricted.Status =>
+      let '(updated, observation) := run_status workspace in
+      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
+    | Some restricted.Log =>
+      let '(updated, observation) := run_log workspace in
       turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
     | Some restricted.Diff =>
       turns remaining base original workspace

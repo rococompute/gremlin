@@ -84,6 +84,8 @@ Proof.
   - inversion H; reflexivity.
   - inversion H; reflexivity.
   - inversion H; reflexivity.
+  - inversion H; reflexivity.
+  - inversion H; reflexivity.
 Qed.
 
 (** Searching by name or by content never modifies the workspace. *)
@@ -166,9 +168,11 @@ Example find_lists_matching_names :
   execute (Find "b") [("aba", "x"); ("cdc", "y")] = ([("aba", "x"); ("cdc", "y")], "aba").
 Proof. The rest follows. Qed.
 
-Example grep_lists_files_containing_pattern :
-  execute (Grep "needle") [("a", "has needle here"); ("b", "nope")] =
-    ([("a", "has needle here"); ("b", "nope")], "a").
+Example grep_reports_matching_lines :
+  execute (Grep "needle")
+    [("a", String.concat nl ["has needle here"; "more needle"]); ("b", "nope")] =
+    ([("a", String.concat nl ["has needle here"; "more needle"]); ("b", "nope")],
+     String.concat nl ["a: has needle here"; "a: more needle"]).
 Proof. The rest follows. Qed.
 
 Example empty_find_pattern_is_rejected :
