@@ -1,0 +1,21 @@
+(** Run the restricted interpreter's pure verbs natively and print the
+    observations, so the regex grep, Codex apply_patch, find and diff paths
+    are exercised at runtime (not just kernel-computed). *)
+Import restricted.
+Import platform.
+Import bindings.system.
+Import agent.
+From Stdlib Require Import Lists.List.
+Import ListNotations.
+
+Definition grep_ws : restricted.files :=
+  [("a", cat "has needle here" nl); ("b", "nope")].
+Definition patch_ws : restricted.files :=
+  [("f", String.concat nl ["a"; "old"; "b"])].
+
+Definition main :=
+  sequence (system.print_endline (snd (restricted.execute (restricted.Grep "needle.*") grep_ws))) (fun _ =>
+  sequence (system.print_endline (snd (restricted.execute (restricted.ApplyPatch (String.concat nl
+      ["*** Begin Patch"; "*** Update File: f"; "@@"; "-old"; "+new"; "*** End Patch"])) patch_ws))) (fun _ =>
+  sequence (system.print_endline (snd (restricted.execute (restricted.Find "b") [("aba", "x"); ("cdc", "y")]))) (fun _ =>
+  system.exit 0))).
