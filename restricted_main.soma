@@ -75,10 +75,11 @@ Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
   match fuel with
   | O => (false, "Model turn limit reached.")
   | S remaining =>
-    let '(ok, reply) := query history in
+    prepare_context (fun h next => next (query h)) history (fun context =>
+    let '(ok, reply) := query context in
     if negb ok then (false, "Provider request failed.") else
     let next updated observation := sequence (note observation) (fun _ =>
-      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])) in
+      turns remaining base original updated (context ++ [("assistant", reply); ("user", observation)])) in
     match restricted.parse_action reply with
     | Some restricted.Finish => deliver base workspace
     | Some (restricted.Check name) =>
@@ -94,7 +95,7 @@ Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
         | None => (workspace, "Invalid tool or arguments.")
         | Some op => restricted.execute op workspace end in
       next updated observation
-    end
+    end)
   end.
 
 (** The turn budget: unlimited by default, overridable with MINI_SOMA_TURNS

@@ -103,15 +103,19 @@ disk = stage / "root"
 disk.mkdir(exist_ok=True)
 # The Linux benchmark overlay includes GNU Bash. Leave both Bash paths free
 # for Kykeon to install its built-in shell, including on incremental rebuilds.
-run("rsync", "-a", "--delete-excluded", "--exclude=/usr/bin/mini-soma-agent",
+run("rsync", "-a", "--delete-excluded", "--exclude=/usr/bin/gremlin",
     "--exclude=/bin/bash", "--exclude=/usr/bin/bash", str(overlay) + "/", str(disk) + "/")
 run(kykeon / "scripts/mkrootfs.sh", out / "rootfs.tar", str(disk) + "=/")
 # Publish the new layout after the accompanying root disk is ready. Keep
 # the established image name usable by direct Solo5 callers.
 with tempfile.TemporaryDirectory(dir=out) as temp:
-    kernel = Path(temp) / "mini-soma-agent-compact.hvt"
+    kernel = Path(temp) / "gremlin-compact.hvt"
     shutil.copy2(tree / "_build/solo5/agent.hvt", kernel)
     kernel.replace(out / kernel.name)
-    alias = Path(temp) / "mini-soma-agent.hvt"
+    alias = Path(temp) / "gremlin.hvt"
     alias.symlink_to(kernel.name)
     alias.replace(out / alias.name)
+    for old in ("mini-soma-agent-compact.hvt", "mini-soma-agent.hvt"):
+        legacy = Path(temp) / old
+        legacy.symlink_to(kernel.name)
+        legacy.replace(out / old)

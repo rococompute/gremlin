@@ -19,15 +19,17 @@ container run --rm --arch amd64 -v "$stage:/stage" debian:trixie-slim sh -ec '
   (cd /tmp/restricted && dune build --profile release)
   root=/stage/root
   mkdir -p "$root/dev" "$root/proc" "$root/usr/bin" "$root/tmp" "$root/etc/kykeon" "$root/home/agent/work"
-  cp _build/default/soma_main.exe "$root/usr/bin/mini-soma-agent"
+  cp _build/default/soma_main.exe "$root/usr/bin/gremlin"
+  ln -s gremlin "$root/usr/bin/mini-soma-agent"
   cp /tmp/restricted/_build/default/soma_main.exe "$root/usr/bin/mini-soma-restricted"
   for exe in /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do cp -L --parents "$exe" "$root"; done
   ln -s bash "$root/bin/sh"
-  for exe in "$root/usr/bin/mini-soma-agent" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
+  for exe in "$root/usr/bin/gremlin" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
     ldd "$exe" | awk '\''/=> \// {print $3} $1 ~ /^\// {print $1}'\'' |
       while read -r lib; do cp -L --parents "$lib" "$root"; done
   done
 '
-python3 "$kykeon/scripts/pack-x86-agent.py" --root "$stage/root" --output "$out/mini-soma-agent.tar" \
+python3 "$kykeon/scripts/pack-x86-agent.py" --root "$stage/root" --output "$out/gremlin.tar" \
   --env PATH=/usr/bin:/bin --env HOME=/home/agent --env TMPDIR=/tmp \
-  -- /usr/bin/mini-soma-agent --version
+  -- /usr/bin/gremlin --version
+ln -sfn gremlin.tar "$out/mini-soma-agent.tar"

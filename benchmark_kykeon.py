@@ -21,7 +21,7 @@ task = "Fix greet.sh to print exactly hello-soma. Verify by running bash greet.s
 def launch(command, tar, port, args):
     gw = args.gateway
     hvt = args.solo5 / "solo5-hvt"
-    program = "/usr/bin/mini-soma-agent" if command == "--version" else "/bin/bash /verify.sh"
+    program = "/usr/bin/gremlin" if command == "--version" else "/bin/bash /verify.sh"
     guest_command = program + " " + command
     cli = [args.solo5 / "solo5-vmnet", "--no-dns", f"--allow={gw}/32:{port}", "--",
            hvt, "--mem=4096", f"--block:rootfs={tar}", "--", args.kykeon / "unikernel/dist/agent.hvt",
@@ -39,7 +39,7 @@ def launch(command, tar, port, args):
             now = time.perf_counter() - started
             line = raw.decode(errors="replace").rstrip()
             output.append(line)
-            if ready is None and line == "mini-soma-agent 0.1.0":
+            if ready is None and line == "gremlin 0.1.0":
                 ready = now
             if "[application] agent exited with status 0 " in line:
                 exited = now
@@ -70,7 +70,7 @@ def main():
     parser.add_argument("--samples", type=int, default=7)
     parser.add_argument("--live", type=int, default=0, metavar="N")
     args = parser.parse_args()
-    if not (args.rootfs / "usr/bin/mini-soma-agent").is_file():
+    if not (args.rootfs / "usr/bin/gremlin").is_file():
         parser.error("Build the Linux overlay with scripts/build-guest or pass --rootfs")
     if args.live and not os.environ.get("DEEPSEEK_API_KEY"):
         parser.error("--live needs DEEPSEEK_API_KEY on the host")
@@ -83,7 +83,7 @@ def main():
         fixture.mkdir()
         (fixture / "greet.sh").write_text("echo broken\n")
         checker = tmp / "verify.sh"
-        checker.write_text('/usr/bin/mini-soma-agent "$1" && '
+        checker.write_text('/usr/bin/gremlin "$1" && '
                            'actual=$(/bin/bash greet.sh) && [ "$actual" = hello-soma ] && echo FIXTURE_PASSED\n')
         extra = [f"{checker}=/verify.sh"]
         if args.live:

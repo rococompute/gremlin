@@ -22,9 +22,9 @@ container run --rm -v "$stage:/stage" debian:trixie-slim sh -ec '
   root=/stage/root
   mkdir -p "$root/usr/bin"
   cp /tmp/helper/_build/default/soma_main.exe "$root/usr/bin/mini-soma-effect"
-  cp _build/default/soma_main.exe "$root/usr/bin/mini-soma-agent"
+  cp _build/default/soma_main.exe "$root/usr/bin/gremlin"
   cp /tmp/restricted/_build/default/soma_main.exe "$root/usr/bin/mini-soma-restricted"
-  for exe in "$root/usr/bin/mini-soma-agent" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
+  for exe in "$root/usr/bin/gremlin" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
     ldd "$exe" | awk '\''/=> \// { print $3 } $1 ~ /^\// { print $1 }'\'' |
       while read -r lib; do cp -L --parents "$lib" "$root"; done
   done

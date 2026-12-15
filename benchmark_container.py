@@ -12,7 +12,7 @@ def measure(command):
     ready = None
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         for line in child.stdout:
-            if line.strip() == b"mini-soma-agent 0.1.0":
+            if line.strip() == b"gremlin 0.1.0":
                 ready = time.perf_counter() - start
         if child.wait() or ready is None:
             raise RuntimeError("Container did not report the agent version")
@@ -25,12 +25,12 @@ if __name__ == "__main__":
     parser.add_argument("--samples", type=int, default=7)
     args = parser.parse_args()
     directory = args.rootfs.resolve() / "usr/bin"
-    if not (directory / "mini-soma-agent").is_file():
+    if not (directory / "gremlin").is_file():
         parser.error("Build the overlay with scripts/build-guest first")
     name = "mini-soma-" + uuid.uuid4().hex[:10]
     run = ["container", "run", "--rm", "--memory", "4G", "-v", f"{directory}:/bench:ro"]
     image = "debian:trixie-slim"
-    agent = ["/bench/mini-soma-agent", "--version"]
+    agent = ["/bench/gremlin", "--version"]
     subprocess.run([*run, "-d", "--name", name, image, "sleep", "600"], check=True,
                    stdout=subprocess.DEVNULL)
     try:

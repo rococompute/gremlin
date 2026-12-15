@@ -1,8 +1,16 @@
-# mini-soma-agent
+# Gremlin
 
-A shell-only coding agent written in Soma. The native CLI and the Solo5/HVT image use the same turn loop in [agent.soma](agent.soma). It asks ChatGPT by default (or DeepSeek when selected) for a single action in a `bash` fence, runs each action in a fresh shell in the same workspace, returns status and output to the conversation, and stops on the submission command or after twelve requests. The reference workflow is [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent/tree/04d809c).
+A shell-only coding agent written in Soma. The native CLI and the Solo5/HVT image use the same turn loop in [agent.soma](agent.soma). It asks ChatGPT by default (or DeepSeek when selected) for a single action in a `bash` fence, runs each action in a fresh shell in the same workspace, returns status and output to the conversation, and stops on submission or when its action budget is exhausted. The default budget is 100,000 action requests. Set `MINI_SOMA_TURNS` to a decimal count to override it. The reference workflow is [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent/tree/04d809c).
 
 [image.soma](image.soma) is compiled into the ARM64 HVT and called directly by Kykeon's boot sequence. It holds the conversation, chooses when to query or execute, and handles submission. Guest actions run in Kykeon’s built-in `/bin/sh`. When the guest includes jj, `git status` suggests `jj st` and exits with status 1. The native CLI uses the host’s Bash. In the guest, both `bash` and `/bin/bash` invoke that same Kykeon shell. The disk contains curl, its dependencies, and a small [Soma I/O worker](helper.soma). The worker performs one operation at a time through a pair of guest files. The [provider and shell operations](effects.soma) are shared with the native CLI. The application uses typed library bindings and compiler-generated OCaml.
+
+## Working context on long tasks
+
+Before an action request, the controller checks the accumulated action and observation history. Above 32 KiB (content bytes plus 32 bytes per message), it keeps the original system instructions and assignment, asks the configured provider to summarize earlier work, and retains recent action/result pairs together. The recent-history target is 8 KiB. Oversized entries are excerpted at UTF-8 boundaries. Each subsequent handoff incorporates the previous summary. The summary request uses the same provider credentials as an action request and does not consume an action turn.
+
+A failed or empty summary uses bounded transcript excerpts so the task can continue. Summaries enter working memory as context and never pass through the action interpreter. This memory lasts for the running task. A VM restart still requires a separate durable conversation mechanism. The 32 KiB threshold covers changing history only; allow additional model context for the standing instructions, the assignment, request framing and the reply.
+
+Run `python3 tests/compaction.py` after a native build to exercise repeated compaction and summary failure with a deterministic local provider.
 
 ## Build and boot
 
@@ -22,7 +30,7 @@ python3 tests/image.py
 solo5="$HOME/.opam/kykeon/bin"
 "$solo5/solo5-vmnet" --no-dns --allow=192.168.105.1/32:1 -- \
   "$solo5/solo5-hvt" --mem=512 --block:rootfs=_build/rootfs.tar -- \
-  _build/mini-soma-agent.hvt '--cmd=mini-soma-agent\ --version' \
+  _build/gremlin.hvt '--cmd=gremlin\ --version' \
   --ipv4-only=true --console=raw --stdin-null
 ```
 
@@ -32,7 +40,7 @@ solo5="$HOME/.opam/kykeon/bin"
 
 On the coordinator, `./build x86_64` extracts the Soma CLI, compiles its amd64
 Linux executable in a disposable build container and packages it with Bash and
-curl into Kykeon's `build/x86_64/mini-soma-agent.tar`. The workload runs under
+curl into Kykeon's `build/x86_64/gremlin.tar`. The workload runs under
 the x86 Solo5 kernel. Agora's thread launcher selects this disk for a Windows/WSL
 runner and adds the workspace, thread CLI and broker capability for that launch.
 The shared base image contains no run credentials. Build the compact kernels on a Linux x86_64 build host using the same Solo5 and
@@ -84,12 +92,12 @@ The host handles final image linking and boot. To use the checker on a
 project, point the launcher at the directory that contains its sources:
 
 ```sh
-MINI_SOMA_CHECK=1 ../kykeon/scripts/agent.sh mini-soma-agent \
+MINI_SOMA_CHECK=1 ../kykeon/scripts/agent.sh gremlin \
   --workspace-dir /path/to/app -- 'Run soma check main.soma and fix the failing proof.'
 ```
 
 For disposable Agora/Market turns, set `MINI_SOMA_CHECK=1` in the
-market worker's environment. Each mini-soma-agent guest then gets the
+market worker's environment. Each gremlin guest then gets the
 checker alongside its assigned workspace.
 
 To give a market participant a versioned workspace, fetch Kykeon's pinned
@@ -109,15 +117,15 @@ Sign in to Codex with your ChatGPT account on the host, then run:
 
 ```sh
 ./build native
-agent="$PWD/main.exe"
+agent="$PWD/gremlin"
 cd /path/to/disposable-checkout
 "$agent" 'Fix the failing test and run it.'
 ```
 
-The native CLI refuses tasks when `MINI_SOMA_TRUST=untrusted`. Use an Agora gremlin for a restricted guest conversation:
+The native CLI refuses tasks when `MINI_SOMA_TRUST=untrusted`. Create a Gremlin thread for a restricted guest conversation:
 
 ```sh
-id=$(agora gremlin new --repo ./project --goal goal.md --untrusted-provider \
+id=$(agora thread new --agent gremlin --repo ./project --goal goal.md --untrusted-provider \
      --disclose src/example.soma --gremlin-provider deepseek)
 agora thread start "$id"
 agora thread pending "$id"
@@ -180,7 +188,7 @@ python3 benchmark_image.py --live 3
 
 ## Kykeon unikernel vs Apple Container without model inference
 
-On an Apple M4 Pro, mini-soma-agent completed the scripted task in **505 ms**
+On an Apple M4 Pro, gremlin completed the scripted task in **505 ms**
 from a fresh Kykeon unikernel boot. mini-swe-agent took **1,238 ms** in a fresh
 Apple Container and **330 ms** when the container was already running.
 These end-to-end times include the work of each agent as well as its runtime.
@@ -189,7 +197,7 @@ see the [historical benchmarks](#historical-benchmarks).
 
 | Agent and launch path | Median task time | Range |
 |---|---:|---:|
-| mini-soma-agent, fresh Solo5/HVF unikernel | 505 ms | 493–541 ms |
+| gremlin, fresh Solo5/HVF unikernel | 505 ms | 493–541 ms |
 | mini-swe-agent, fresh Apple Container (`container run --rm`) | 1,238 ms | 1,219–1,289 ms |
 | mini-swe-agent, running Apple Container (`container exec`) | 330 ms | 297–379 ms |
 

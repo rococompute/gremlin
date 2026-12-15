@@ -22,7 +22,7 @@ import pi_mail
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        cfg = {"id": "demo", "agent": "mini-soma-agent", "createdAt": 1}
+        cfg = {"id": "demo", "agent": "gremlin", "createdAt": 1}
         runtime = root / "runtime/demo"
         runtime.mkdir(parents=True)
         (runtime / "thread.json").write_text(json.dumps(cfg))
@@ -87,7 +87,7 @@ def main():
                     tar.addfile(entry, io.BytesIO(content))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                log = image.boot(disk, port, "mini-soma-agent test", boot_args=["--env=AGORA_MAIL=1"])
+                log = image.boot(disk, port, "gremlin test", boot_args=["--env=AGORA_MAIL=1"])
                 assert "Submitted." in log and len(image.turns) == 4 and not image.errors, image.errors
             finally:
                 server.shutdown()

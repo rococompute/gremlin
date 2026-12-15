@@ -54,7 +54,7 @@ def check(host):
         directory = Path(tmp)
         client = directory / "thread"
         subprocess.run(["python3", KYKEON / "scripts/thread/build.py", client], check=True)
-        image = PROJECT / "_build/mini-soma-agent-compact.hvt"
+        image = PROJECT / "_build/gremlin-compact.hvt"
         disk = directory / "rootfs.tar"
         shutil.copyfile(PROJECT / "_build/rootfs.tar", disk)
         with tarfile.open(disk, "a") as archive:
@@ -67,7 +67,7 @@ def check(host):
         with disk.open("ab") as output:
             output.write(bytes(-output.tell() % 32768))
         env = dict(os.environ, AGORA_HOME=str(registry), AGORA_REQUIRED_HOST=host,
-                   KYKEON_THREAD_PROFILE="mini-soma-agent", KYKEON_THREAD_ARGV=json.dumps(["mini-soma-agent", "smoke"]),
+                   KYKEON_THREAD_PROFILE="gremlin", KYKEON_THREAD_ARGV=json.dumps(["gremlin", "smoke"]),
                    KYKEON_THREAD_VARIANT=str(KYKEON / "scripts/thread/x86-image.py"), SOLO5_HVT_READONLY_BLOCK="rootfs")
         env.pop("KYKEON_AGENT_MEMORY_MIB", None)
         threading.Thread(target=broker.serve_forever, daemon=True).start()
@@ -76,7 +76,7 @@ def check(host):
                 network, "--no-dns", f"--allow={gateway}/32:{broker.server_port}", "--", AGORA / "scripts/compute-hvt",
                 "--mem=512", f"--block:rootfs={disk}", "--block-sector-size:rootfs=32768", "--", image,
                 f"--allow={endpoint}", f"--env=MINI_SOMA_BROKER=http://{endpoint}", "--ipv4-only=true",
-                "--stdin-null", "--console=raw", "--timeout=60", "--cwd=/home/agent", r"--cmd=mini-soma-agent\ smoke",
+                "--stdin-null", "--console=raw", "--timeout=60", "--cwd=/home/agent", r"--cmd=gremlin\ smoke",
             ], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
             assert result.returncode == 0 and "Submitted." in result.stdout and turns == ["ask", "done", "ask"], result.stdout
         finally:

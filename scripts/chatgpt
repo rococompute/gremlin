@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the native mini-soma agent with a private, temporary Kykeon ChatGPT broker."""
+"""Run the native Gremlin agent with a private, temporary Kykeon ChatGPT broker."""
 import os
 from pathlib import Path
 import runpy
@@ -16,7 +16,7 @@ agent = project / "main.exe"
 
 def main():
     if not agent.is_file():
-        sys.exit("Build the native mini-soma-agent with ./build native first")
+        sys.exit("Build the native gremlin with ./build native first")
     if (os.environ.get("MINI_SOMA_TRUST", "trusted") != "trusted"
             or len(sys.argv) == 1 or sys.argv[1] in ("--help", "--version")):
         return subprocess.call([agent, *sys.argv[1:]])

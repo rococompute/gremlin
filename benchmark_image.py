@@ -63,13 +63,13 @@ def main():
                         shutil.copyfile(disk, fixture)
                         cmd = "--version" if mode == "version" else f"'{task}'"
                         start = time.perf_counter()
-                        log = boot(fixture, server.server_port, "mini-soma-agent " + cmd, model=model)
+                        log = boot(fixture, server.server_port, "gremlin " + cmd, model=model)
                         elapsed = time.perf_counter() - start
                         if mode == "repair":
                             marker = f"greeting ({len(expected)} bytes) -----\n"
                             assert "Submitted." in log and marker + expected.decode() in log
                         else:
-                            assert "mini-soma-agent 0.1.0" in log
+                            assert "gremlin 0.1.0" in log
                         if index >= 0:
                             print(json.dumps(dict(mode=mode, seconds=elapsed)), flush=True)
             finally:

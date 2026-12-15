@@ -78,7 +78,7 @@ def main():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            log = boot(disk, server.server_port, "mini-soma-agent 'Update the greeting'", dump="/home/agent/main.soma",
+            log = boot(disk, server.server_port, "gremlin 'Update the greeting'", dump="/home/agent/main.soma",
                        boot_args=["--jj-init=/home/agent"] if options.jj else ())
         finally:
             server.shutdown()
