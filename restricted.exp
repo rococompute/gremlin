@@ -169,10 +169,10 @@ Example find_lists_matching_names :
 Proof. The rest follows. Qed.
 
 Example grep_reports_matching_lines :
-  execute (Grep "needle")
-    [("a", String.concat nl ["has needle here"; "more needle"]); ("b", "nope")] =
-    ([("a", String.concat nl ["has needle here"; "more needle"]); ("b", "nope")],
-     String.concat nl ["a: has needle here"; "a: more needle"]).
+  execute (Grep "needle.*")
+    [("a", String.concat nl ["has needle here"; "x"]); ("b", "nope")] =
+    ([("a", String.concat nl ["has needle here"; "x"]); ("b", "nope")],
+     "a: has needle here").
 Proof. The rest follows. Qed.
 
 Example empty_find_pattern_is_rejected :

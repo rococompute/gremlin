@@ -5,8 +5,149 @@
     kykeon's shell_patch.soma, applied over the in-memory list instead of the
     guest filesystem. *)
 From Stdlib Require Import Lists.List.
+From Stdlib Require Import Strings.Ascii.
 Import ListNotations.
 Import agent.
+
+(* ---------- pure regular expressions (Brzozowski derivatives) ----------
+   A total, fuel-free matcher over the usual operators. grep wraps a pattern
+   with .* ... .* for unanchored search, so the whole line is matched. *)
+Inductive regex :=
+| REmp | REps | RLit (c : Ascii.ascii) | RAny
+| RClass (negate : bool) (chars : list Ascii.ascii)
+| RCat (r s : regex) | RAlt (r s : regex) | RStar (r : regex).
+
+Fixpoint nullable (r : regex) : bool :=
+  match r with
+  | REmp => false | REps => true | RLit _ => false | RAny => false | RClass _ _ => false
+  | RCat r s => nullable r && nullable s
+  | RAlt r s => nullable r || nullable s
+  | RStar _ => true
+  end.
+
+Fixpoint ascii_member (c : Ascii.ascii) (chars : list Ascii.ascii) : bool :=
+  match chars with [] => false | d :: rest => Ascii.eqb c d || ascii_member c rest end.
+
+Fixpoint derivative (c : Ascii.ascii) (r : regex) : regex :=
+  match r with
+  | REmp => REmp
+  | REps => REmp
+  | RLit d => if Ascii.eqb c d then REps else REmp
+  | RAny => REps
+  | RClass negate chars =>
+    if ascii_member c chars then (if negate then REmp else REps) else (if negate then REps else REmp)
+  | RCat r s => if nullable r then RAlt (RCat (derivative c r) s) (derivative c s) else RCat (derivative c r) s
+  | RAlt r s => RAlt (derivative c r) (derivative c s)
+  | RStar r => RCat (derivative c r) (RStar r)
+  end.
+
+Fixpoint matches_chars (r : regex) (text : list Ascii.ascii) : bool :=
+  match text with
+  | [] => nullable r
+  | c :: rest => matches_chars (derivative c r) rest
+  end.
+
+Definition matches (r : regex) (text : string) : bool :=
+  matches_chars r (Stdlib.Strings.String.list_ascii_of_string text).
+
+Definition code (c : Ascii.ascii) : nat := Ascii.nat_of_ascii c.
+Definition char_is (n : nat) (c : Ascii.ascii) : bool := Nat.eqb (code c) n.
+Definition is_meta (c : Ascii.ascii) : bool :=
+  char_is 42 c || char_is 43 c || char_is 63 c || char_is 41 c || char_is 93 c || char_is 124 c.
+Definition atom_start (c : Ascii.ascii) : bool := negb (is_meta c).
+
+Fixpoint range_go (lo : nat) (count : nat) (acc : list Ascii.ascii) : list Ascii.ascii :=
+  match count with
+  | O => acc
+  | S c => range_go lo c (Ascii.ascii_of_nat (lo + c) :: acc)
+  end.
+Definition range (lo hi : nat) : list Ascii.ascii := range_go lo (hi - lo + 1) [].
+
+Fixpoint parse_class (fuel : nat) (negate : bool) (s : list Ascii.ascii) (acc : list Ascii.ascii)
+    : option (regex * list Ascii.ascii) :=
+  match fuel with
+  | O => None
+  | S f => match s with
+    | [] => None
+    | c :: rest =>
+      if char_is 93 c then Some (RClass negate acc, rest)
+      else match rest with
+        | d :: rest' =>
+          if char_is 45 d then match rest' with
+            | e :: rest'' => if char_is 93 e then None else parse_class f negate rest'' (range (code c) (code e) ++ acc)
+            | [] => None end
+          else parse_class f negate rest (c :: acc)
+        | [] => None end
+    end
+  end.
+
+Fixpoint parse (fuel : nat) (prec : nat) (s : list Ascii.ascii) : option (regex * list Ascii.ascii) :=
+  match fuel with
+  | O => None
+  | S f =>
+    match prec with
+    | O => match parse f 1 s with None => None | Some (r, rest) => parse_seq_tail f r rest end
+    | S O => match parse f 2 s with None => None | Some (r, rest) => parse_postfix_tail f r rest end
+    | _ => parse_atom_body f s
+    end
+  end
+with parse_seq_tail (fuel : nat) (r : regex) (s : list Ascii.ascii) : option (regex * list Ascii.ascii) :=
+  match fuel with
+  | O => None
+  | S f => match s with
+    | [] => Some (r, [])
+    | c :: rest =>
+      if atom_start c then match parse f 1 s with
+        | Some (r2, rest2) => parse_seq_tail f (RCat r r2) rest2
+        | None => None end
+      else Some (r, s)
+    end
+  end
+with parse_postfix_tail (fuel : nat) (r : regex) (s : list Ascii.ascii) : option (regex * list Ascii.ascii) :=
+  match fuel with
+  | O => None
+  | S f => match s with
+    | [] => Some (r, [])
+    | c :: rest =>
+      if char_is 42 c then parse_postfix_tail f (RStar r) rest
+      else if char_is 43 c then parse_postfix_tail f (RCat r (RStar r)) rest
+      else if char_is 63 c then parse_postfix_tail f (RAlt r REps) rest
+      else Some (r, s)
+    end
+  end
+with parse_atom_body (fuel : nat) (s : list Ascii.ascii) : option (regex * list Ascii.ascii) :=
+  match fuel with
+  | O => None
+  | S f => match s with
+    | [] => Some (REps, [])
+    | c :: rest =>
+      if char_is 46 c then Some (RAny, rest)
+      else if char_is 40 c then match parse f 0 rest with
+        | Some (r, rest') => match rest' with
+          | d :: rest'' => if char_is 41 d then Some (r, rest'') else None
+          | [] => None end
+        | None => None end
+      else if char_is 91 c then match rest with
+        | d :: rest' => if char_is 94 d then parse_class f true rest' [] else parse_class f false rest []
+        | [] => None end
+      else if char_is 92 c then match rest with
+        | d :: rest' => Some (RLit d, rest')
+        | [] => None end
+      else Some (RLit c, rest)
+    end
+  end.
+
+Definition parse_regex (pattern : string) : option regex :=
+  match parse 32768 0 (Stdlib.Strings.String.list_ascii_of_string pattern) with
+  | Some (r, []) => Some r
+  | _ => None
+  end.
+
+Definition regex_contains (r : regex) (text : string) : bool :=
+  matches (RCat (RStar RAny) (RCat r (RStar RAny))) text.
+
+Definition regex_matches (pattern text : string) : bool :=
+  match parse_regex pattern with Some r => regex_contains r text | None => false end.
 
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
@@ -74,7 +215,7 @@ Definition unlines (values : list string) := String.concat nl values.
 Fixpoint grep_file (pattern name : string) (file_lines : list string) : list string :=
   match file_lines with
   | [] => []
-  | line :: rest => if contains pattern line then cat name (cat ": " line) :: grep_file pattern name rest else grep_file pattern name rest
+  | line :: rest => if regex_matches pattern line then cat name (cat ": " line) :: grep_file pattern name rest else grep_file pattern name rest
   end.
 Fixpoint grep_all (pattern : string) (workspace : files) : list string :=
   match workspace with
