@@ -25,7 +25,8 @@ Definition deliver (base : string) (workspace : restricted.files) :=
           | _ => (false, "Host did not accept the review.") end)
       | _ => (false, "Could not contact the thread inbox.") end)).
 
-Fixpoint turns (fuel : nat) (base : string) (workspace : restricted.files) (history : conversation) :=
+Fixpoint turns (fuel : nat) (base : string) (original : restricted.files)
+    (workspace : restricted.files) (history : conversation) :=
   match fuel with
   | O => (false, "Model turn limit reached.")
   | S remaining =>
@@ -33,11 +34,14 @@ Fixpoint turns (fuel : nat) (base : string) (workspace : restricted.files) (hist
     if negb ok then (false, "Provider request failed.") else
     match restricted.parse_action reply with
     | Some restricted.Finish => deliver base workspace
+    | Some restricted.Diff =>
+      turns remaining base original workspace
+        (history ++ [("assistant", reply); ("user", restricted.diff_original original workspace)])
     | action =>
       let '(updated, observation) := match action with
         | None => (workspace, "Invalid tool or arguments.")
         | Some op => restricted.execute op workspace end in
-      turns remaining base updated (history ++ [("assistant", reply); ("user", observation)])
+      turns remaining base original updated (history ++ [("assistant", reply); ("user", observation)])
     end
   end.
 
@@ -47,7 +51,7 @@ Definition run (_ : unit) :=
     (json.Basic.Util.to_list (field "files" grant)) in
   match configured_backend system.Sys.getenv_opt with
   | ChatGPT (Some _) | DeepSeek (Some _) =>
-    turns 12 (text_field "base" grant) workspace
+    turns 12 (text_field "base" grant) workspace workspace
       [("system",restricted.prompt);("user",text_field "goal" grant)]
   | _ => (false, "Restricted guest requires a boot-configured broker.") end.
 

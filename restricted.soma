@@ -8,7 +8,7 @@ Import agent.
 Definition files := list (string * string).
 Inductive tool := ListFiles | ReadFile (name : string) | WriteFile (name text : string)
   | Find (pattern : string) | Grep (pattern : string)
-  | ApplyPatch (name diff : string) | Finish.
+  | ApplyPatch (name diff : string) | Diff | Finish.
 Definition arguments (s : string) :=
   match locate 0 nl s with
   | None => (s, None)
@@ -40,10 +40,11 @@ Definition parse_action (reply : string) : option tool :=
     | ("apply_patch", Some args) => match arguments args with
       | (name, Some diff) => if same name "" then None else Some (ApplyPatch name diff)
       | _ => None end
+    | ("diff", None) => Some Diff
     | _ => None end
   end.
 
-Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a disclosed filename on the next line, then diff lines: a leading - removes a line, + adds a line, and a leading space is unchanged context. submit takes no arguments and requests review. Only disclosed files are accessible.".
+Definition prompt := "Use one fenced tool block per reply. Put the tool name on the first line inside the fence. list takes no arguments. read takes a disclosed filename on the next line. write takes a disclosed filename on the next line and replacement text on all remaining lines. find takes a name substring on the next line and lists matching disclosed names. grep takes a text substring on the next line and lists disclosed files containing it. apply_patch takes a disclosed filename on the next line, then diff lines: a leading - removes a line, + adds a line, and a leading space is unchanged context. diff takes no arguments and lists files whose text changed from the original. submit takes no arguments and requests review. Only disclosed files are accessible.".
 
 Definition contains (needle haystack : string) : bool :=
   match locate 0 needle haystack with Some _ => true | None => false end.
@@ -62,6 +63,23 @@ Fixpoint take_lines (fuel : nat) (text : string) : list string :=
   end.
 Definition join_lines (lines : list string) : string := String.concat nl lines.
 Definition strip_marker (line : string) : string := slice 1 (size line) line.
+(** List the disclosed names whose current text differs from the original. *)
+Fixpoint changed_names (original current : files) : list string :=
+  match original with
+  | [] => []
+  | (name, original_text) :: rest =>
+    let current_text := List.find (fun pair => same (fst pair) name) current in
+    let changed := match current_text with
+      | Some (_, text) => negb (same original_text text)
+      | None => true
+      end in
+    if changed then name :: changed_names rest current else changed_names rest current
+  end.
+Definition diff_original (original current : files) : string :=
+  match changed_names original current with
+  | [] => "No changes."
+  | names => String.concat nl names
+  end.
 (** A diff line keeps context in both old and new; '-' lines only in old,
     '+' lines only in new. Anything without a marker is treated as context. *)
 Fixpoint patch_old (lines : list string) : list string :=
@@ -121,5 +139,6 @@ Definition execute (op : tool) (workspace : files) : files * string :=
         (List.map (fun pair => if same (fst pair) name then (name, join_lines lines) else pair) workspace, "Patched.")
         else (workspace, "File exceeds 32768 bytes.") end
     end
+  | Diff => (workspace, "Diff is handled by the turn loop.")
   | Finish => (workspace, "Submitted.")
   end.

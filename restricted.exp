@@ -45,6 +45,7 @@ Proof.
       * inversion H; reflexivity.
     + inversion H; reflexivity.
   - inversion H; reflexivity.
+  - inversion H; reflexivity.
 Qed.
 
 (** Searching by name or by content never modifies the workspace. *)
@@ -159,4 +160,16 @@ Proof. The rest follows. Qed.
 Example apply_patch_unknown_name :
   execute (ApplyPatch "missing" (String.concat nl ["-old"; "+new"])) [("f", "text")] =
     ([("f", "text")], "Unknown disclosed file.").
+Proof. The rest follows. Qed.
+
+Example diff_lists_changed_files :
+  diff_original [("a", "x"); ("b", "y")] [("a", "x"); ("b", "z")] = "b".
+Proof. The rest follows. Qed.
+
+Example diff_reports_no_changes :
+  diff_original [("a", "x")] [("a", "x")] = "No changes.".
+Proof. The rest follows. Qed.
+
+Example diff_verb_parses :
+  parse_action (cat "```tool" (cat nl (cat "diff" (cat nl "```")))) = Some Diff.
 Proof. The rest follows. Qed.
