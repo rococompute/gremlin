@@ -8,6 +8,7 @@ stage=$(mktemp -d "$out/guest.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 "${SOMA:-soma}" extract main.soma -o "$stage/project"
 "${SOMA:-soma}" extract helper.soma -o "$stage/helper"
+"${SOMA:-soma}" extract restricted_main.soma -o "$stage/restricted"
 container run --rm -v "$stage:/stage" debian:trixie-slim sh -ec '
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends ocaml-findlib libyojson-ocaml-dev libbatteries-ocaml-dev gcc libc6-dev ocaml-dune curl
@@ -16,10 +17,13 @@ container run --rm -v "$stage:/stage" debian:trixie-slim sh -ec '
   cp -R /stage/project /tmp/project
   cd /tmp/project
   dune build --profile release
+  cp -R /stage/restricted /tmp/restricted
+  (cd /tmp/restricted && dune build --profile release)
   root=/stage/root
   mkdir -p "$root/usr/bin"
   cp /tmp/helper/_build/default/soma_main.exe "$root/usr/bin/mini-soma-effect"
   cp _build/default/soma_main.exe "$root/usr/bin/mini-soma-agent"
+  cp /tmp/restricted/_build/default/soma_main.exe "$root/usr/bin/mini-soma-restricted"
   for exe in "$root/usr/bin/mini-soma-agent" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
     ldd "$exe" | awk '\''/=> \// { print $3 } $1 ~ /^\// { print $1 }'\'' |
       while read -r lib; do cp -L --parents "$lib" "$root"; done

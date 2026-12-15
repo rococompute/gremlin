@@ -68,9 +68,12 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
         if fst result then next (snd result) else finish false (snd result))) finish task) in
   let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with
     | None | Some "trusted" => run task
-    | Some "untrusted" => report false "The restricted gremlin guest profile is not available yet."
+    | Some "untrusted" => report false "Use the restricted gremlin guest profile for untrusted tasks."
     | Some _ => report false "MINI_SOMA_TRUST must be trusted or untrusted."
     end in
-  launch checked_run report args.
+  match lookup_env "MINI_SOMA_TRUST" env, argv with
+  | Some "untrusted", ["/usr/bin/mini-soma-restricted"; "--restricted-v1"] =>
+      guest.Kernel.start_init ["/usr/bin/mini-soma-restricted"] env cwd tty true
+  | _, _ => launch checked_run report args end.
 
 Definition main := start_agent.

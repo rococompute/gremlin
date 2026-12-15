@@ -1,0 +1,56 @@
+(** Guest-only entry. Model actions operate on the disclosed in-memory files.
+    Only the controller can query the broker or deliver a completed review. *)
+Import restricted.
+Import effects.
+Import request.
+Import platform.
+Import bindings.json.
+Import bindings.system.
+Import agent.
+Require Soma.Host.
+From Stdlib Require Import Lists.List.
+Import ListNotations.
+
+Definition deliver (base : string) (workspace : restricted.files) :=
+  temporary (fun input =>
+    let body := obj [("base", quoted base); ("files", obj (List.map
+      (fun entry => (fst entry, quoted (snd entry))) workspace))] in
+    sequence (write_file input body) (fun _ =>
+      match Host.spawn "/usr/bin/thread" input "" ["PATH=/usr/bin:/bin"]
+        ["gremlin-submit"] with
+      | (true, (_, [pid; pipe])) =>
+        system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt))
+          (fun _ => match Host.wait_pid pid with
+          | (true, (_, ["exit"; "0"])) => (true, "Submitted for review.")
+          | _ => (false, "Host did not accept the review.") end)
+      | _ => (false, "Could not contact the thread inbox.") end)).
+
+Fixpoint turns (fuel : nat) (base : string) (workspace : restricted.files) (history : conversation) :=
+  match fuel with
+  | O => (false, "Model turn limit reached.")
+  | S remaining =>
+    let '(ok, reply) := query history in
+    if negb ok then (false, "Provider request failed.") else
+    match restricted.parse_action reply with
+    | Some restricted.Finish => deliver base workspace
+    | action =>
+      let '(updated, observation) := match action with
+        | None => (workspace, "Invalid tool or arguments.")
+        | Some op => restricted.execute op workspace end in
+      turns remaining base updated (history ++ [("assistant", reply); ("user", observation)])
+    end
+  end.
+
+Definition run (_ : unit) :=
+  let grant := json.Basic.from_string (read_file "/etc/kykeon/gremlin.json") in
+  let workspace := List.map (fun item => (text_field "name" item, text_field "text" item))
+    (json.Basic.Util.to_list (field "files" grant)) in
+  match configured_backend system.Sys.getenv_opt with
+  | ChatGPT (Some _) | DeepSeek (Some _) =>
+    turns 12 (text_field "base" grant) workspace
+      [("system",restricted.prompt);("user",text_field "goal" grant)]
+  | _ => (false, "Restricted guest requires a boot-configured broker.") end.
+
+Definition main :=
+  let '(ok, message) := recover run (fun _ => (false, "Invalid restricted guest configuration.")) in
+  sequence (system.print_endline message) (fun _ => system.exit (if ok then 0 else 1)).

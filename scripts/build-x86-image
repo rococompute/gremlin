@@ -8,15 +8,19 @@ mkdir -p _build "$out"
 stage=$(mktemp -d "$PWD/_build/x86-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 "${SOMA:-../soma/_build/install/default/bin/soma}" extract main.soma -o "$stage/project"
+"${SOMA:-../soma/_build/install/default/bin/soma}" extract restricted_main.soma -o "$stage/restricted"
 container run --rm --arch amd64 -v "$stage:/stage" debian:trixie-slim sh -ec '
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends ocaml-findlib libyojson-ocaml-dev libbatteries-ocaml-dev gcc libc6-dev ocaml-dune curl
   cp -R /stage/project /tmp/project
   cd /tmp/project
   dune build --profile release
+  cp -R /stage/restricted /tmp/restricted
+  (cd /tmp/restricted && dune build --profile release)
   root=/stage/root
   mkdir -p "$root/dev" "$root/proc" "$root/usr/bin" "$root/tmp" "$root/etc/kykeon" "$root/home/agent/work"
   cp _build/default/soma_main.exe "$root/usr/bin/mini-soma-agent"
+  cp /tmp/restricted/_build/default/soma_main.exe "$root/usr/bin/mini-soma-restricted"
   for exe in /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do cp -L --parents "$exe" "$root"; done
   ln -s bash "$root/bin/sh"
   for exe in "$root/usr/bin/mini-soma-agent" /bin/bash /usr/bin/curl /usr/bin/cat /usr/bin/sed; do
