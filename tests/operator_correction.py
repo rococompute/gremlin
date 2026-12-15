@@ -114,4 +114,9 @@ if __name__ == "__main__":
     if Path(sys.argv[0]).name == "curl":
         provider()
     else:
-        sys.exit(0 if evaluate(str(Path(sys.argv[1]).resolve())) else 1)
+        binary = (
+            Path(sys.argv[1])
+            if len(sys.argv) == 2
+            else Path(__file__).resolve().parents[1] / "main.exe"
+        )
+        sys.exit(0 if evaluate(str(binary.resolve())) else 1)
