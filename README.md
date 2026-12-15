@@ -28,6 +28,17 @@ solo5="$HOME/.opam/kykeon/bin"
 
 [tests/image.py](tests/image.py) is a complete boot-and-task example. It adds a test capability to a temporary copy of the disk, starts a deterministic local broker, boots the HVT, checks the HTTP conversation, and inspects the edited file from the guest dump. It uses the vmnet gateway `192.168.105.1` by default, configurable with `MINI_SOMA_GATEWAY`. For DeepSeek use Kykeon's authenticated broker, put its scoped capability in the disk at `/etc/mini-soma.cap`, and pass its URL as `KYKEON_DEEPSEEK_BROKER` in the guest environment. Supply a task with the same command syntax as the test. The image uses the workspace selected by `--cwd`.
 
+## Windows/WSL runner
+
+On the coordinator, `./build x86_64` extracts the Soma CLI, compiles its amd64
+Linux executable in a disposable build container and packages it with Bash and
+curl into Kykeon's `build/x86_64/mini-soma-agent.tar`. The workload runs under
+the x86 Solo5 kernel. Agora's thread launcher selects this disk for a Windows/WSL
+runner and adds the workspace, thread CLI and broker capability for that launch.
+The shared base image contains no run credentials. The x86 profile uses 2048
+MiB by default and honors an explicit `KYKEON_AGENT_MEMORY_MIB` override.
+The optional ARM checker overlay is currently ARM-only.
+
 ## Developing a Soma unikernel application
 
 Inside the guest, the agent can search a project with `find` and `rg`, edit it

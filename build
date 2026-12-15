@@ -11,7 +11,8 @@ fi
 export SOMA SOMA_OCAML_SWITCH="${SOMA_OCAML_SWITCH:-default}"
 case "${1:-all}" in
   native) exec "$SOMA" build main.soma ;;
+  x86_64) exec scripts/build-x86-image ;;
   image) scripts/build-guest && exec scripts/build-image ;;
   all) "$SOMA" build main.soma && scripts/build-guest && exec scripts/build-image ;;
-  *) echo "Usage: ./build [all|native|image]" >&2; exit 2 ;;
+  *) echo "Usage: ./build [all|native|image|x86_64]" >&2; exit 2 ;;
 esac
