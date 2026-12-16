@@ -71,18 +71,27 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
       else guest_prompt in
     let ask := fun history => operation "Q" (query_payload (fun key => lookup_env key env) history) worker in
     let query := fun (h : conversation) next =>
-      if mail_enabled then asyncio.bind (operation "S" "agora mail arrival" worker) (fun result =>
+      if mail_enabled then asyncio.bind (operation "C" "agora mail arrival" worker) (fun result =>
         let output := snd result in
         let prefix := cat "exit 0" nl in
         if fst result && Stdlib.Strings.String.prefix prefix output && Nat.ltb (size prefix + 32) (size output)
         then let turn := slice (size prefix) 32 output in
           let notice := slice (size prefix + 33) (size output) output in
           asyncio.bind (ask (h ++ [("user", cat "Incoming mail: " notice)])) (fun answer =>
-            if fst answer then asyncio.bind (operation "S" (cat "agora mail ack-arrival " turn) worker)
+            if fst answer then asyncio.bind (operation "C" (cat "agora mail ack-arrival " turn) worker)
               (fun _ => next answer) else next answer)
         else asyncio.bind (ask h) next)
       else asyncio.bind (ask h) next in
-    drive_using (fun h next => asyncio.bind (ask h) next) query
+    let check_submit := fun next =>
+      match lookup_env "AGORA_MARKET_RESIDENT" env with
+      | Some "1" =>
+        asyncio.bind (operation "C" "market-inbox wait 0" worker) (fun result =>
+          let completed := cat "exit 0" (cat nl (cat
+            "the market finished: every agent, as leader, found no more tasks, and the nodes stopped. There will be no more requests: stop here." nl)) in
+          if fst result && same (snd result) completed then next None
+          else next (Some (cat "Your market session is still active. Run market-inbox list, finish any request you already hold, then use market-inbox wait 20. Latest inbox result: " (snd result))))
+      | _ => next None end in
+    drive_with_submission check_submit (fun h next => asyncio.bind (ask h) next) query
       (fun cmd next => asyncio.bind (operation "S" cmd worker) (fun result =>
         if fst result then next (snd result) else finish false (snd result))) finish configured_turn_limit [("system",prompt);("user",task)]) in
   let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with

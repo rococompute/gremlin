@@ -17,6 +17,100 @@ Definition stop_group pid :=
 Definition status_text result :=
   match result with Exited n => "exit " ++ system.string_of_int n | _ => "terminated by signal" end%str.
 
+(** Each Gremlin owns a private mailbox. Publishing the command with rename
+    makes multiline blocks indivisible. Kykeon's shell can read stdin through
+    EOF, so the command stream stays separate from both stdin and output. *)
+Definition shell_driver (stream : bool) := textlib.concat nl [
+  "__gremlin_dir=$1"; "__gremlin_last=0"; "__gremlin_restore_status() { return ""$1""; }";
+  (if stream then "while IFS= read -r __gremlin_wake" else "while :"); "do";
+  (if stream then "" else
+    "  if ! test -f ""$__gremlin_dir/ready""; then command -p sleep 0.1; continue; fi");
+  (if stream then "" else "  command -p rm ""$__gremlin_dir/ready""");
+  "  if __gremlin_restore_status ""$__gremlin_last""; then";
+  "    . ""$__gremlin_dir/block"" </dev/null";
+  "  else . ""$__gremlin_dir/block"" </dev/null; fi";
+  "  __gremlin_last=$?";
+  "  command -p printf '%s\n' ""$__gremlin_last"" >""$__gremlin_dir/status""";
+  "done"].
+
+Record shell_process := {
+  shell_pid : nat;
+  shell_dir : string;
+  wake_writer : option fd
+}.
+Definition shell_slot : ref_cell (option shell_process) := make_cell None.
+Definition remove_file path := recover (fun _ => system.Sys.remove path) (fun _ => tt).
+Fixpoint clean_files dir names := match names with
+  | [] => recover (fun _ => remove_dir dir) (fun _ => tt)
+  | name :: rest => sequence (remove_file (cat dir name)) (fun _ => clean_files dir rest)
+  end.
+Definition forget_shell (proc : shell_process) :=
+  sequence (set_cell shell_slot None) (fun _ =>
+    sequence (match wake_writer proc with Some w => close_fd w | None => tt end) (fun _ =>
+    clean_files (shell_dir proc) ["/block"; "/output"; "/status"; "/ready"; "/pending"])).
+Definition reset_shell (proc : shell_process) :=
+  let pid := shell_pid proc in
+  sequence (stop_group pid) (fun _ => sequence (kill_child pid) (fun _ =>
+    sequence (recover (fun _ => sequence (waitpid [] pid) (fun _ => tt)) (fun _ => tt))
+      (fun _ => forget_shell proc))).
+
+Definition open_shell path args :=
+  let dir := private_dir "gremlin-shell-" ".tmp" in
+  let stream := same path "/bin/bash" in
+  let wake := if stream then Some (pipe_pair tt) else None in
+  match fork tt with
+  | O => recover (fun _ => sequence (setsid tt) (fun _ =>
+    let start := fun input => sequence (dup2 input stdin_fd) (fun _ =>
+      let out := append_output (cat dir "/output") in
+      sequence (dup2 (output_fd out) stdout_fd) (fun _ => sequence (dup2 stdout_fd stderr_fd) (fun _ =>
+      execve path (system.Array.of_list (args ++ ["-c"; shell_driver stream; "gremlin-shell"; dir]))
+        (system.Array.of_list (clean_env tt))))) in
+    match wake with
+    | Some (input, writer) => sequence (close_fd writer) (fun _ => start input)
+    | None => system.In_channel.with_open_bin "/dev/null" (fun input => start (input_fd input))
+    end)) (fun _ => child_exit 127)
+  | S n =>
+    let writer := match wake with Some (input, w) => sequence (close_fd input) (fun _ => Some w) | None => None end in
+    let proc := Build_shell_process (S n) dir writer in
+    sequence (set_cell shell_slot (Some proc)) (fun _ => proc)
+  end.
+
+Definition wake_shell proc := match wake_writer proc with
+  | Some writer => sequence (notify_fd writer nl 0 1) (fun _ => tt)
+  | None => let dir := shell_dir proc in
+    sequence (write_file (cat dir "/pending") "") (fun _ => rename_path (cat dir "/pending") (cat dir "/ready"))
+  end.
+
+Definition result_text status output :=
+  cat status (cat nl (read_prefix output 8192)).
+Fixpoint await_command polls (proc : shell_process) output receipt deadline :=
+  let clipped := Nat.ltb 1048576 (file_size output) in
+  if clipped || PrimFloat.leb deadline (now tt) then
+    let text := result_text "time/output limit; shell reset" output in sequence (reset_shell proc) (fun _ => text)
+  else let status := read_prefix receipt 32 in
+    if same (slice (size status - 1) 1 status) nl then
+      result_text (cat "exit " (textlib.trim status)) output
+    else match waitpid [NoHang] (shell_pid proc) with
+    | (O, _) => match polls with
+      | O => let text := result_text "time/output limit; shell reset" output in sequence (reset_shell proc) (fun _ => text)
+      | S rest => sequence (sleep 0.005%float) (fun _ => await_command rest proc output receipt deadline)
+      end
+    | (_, result) => sequence (stop_group (shell_pid proc)) (fun _ =>
+      let text := result_text (cat (status_text result) "; shell reset") output in sequence (forget_shell proc) (fun _ => text))
+    end.
+
+Definition run_shell (path : string) (args : list string) command := timed "shell" (fun _ =>
+  recover (fun _ =>
+    let proc := match get_cell shell_slot with Some running => running | None => open_shell path args end in
+    let file := fun name => cat (shell_dir proc) name in
+    let output := file "/output" in let receipt := file "/status" in
+    recover (fun _ => sequence (write_file (file "/block") command) (fun _ =>
+      sequence (write_file output "") (fun _ => sequence (write_file receipt "") (fun _ =>
+      sequence (wake_shell proc) (fun _ =>
+        await_command 6100 proc output receipt (PrimFloat.add (now tt) 30.0%float))))))
+      (fun error => sequence (reset_shell proc) (fun _ => cat "shell reset: " (system.Printexc.to_string error))))
+    (fun error => cat "shell error: " (system.Printexc.to_string error))).
+
 Fixpoint monitor (polls pid : nat) (output : string) (deadline : PrimFloat.float) : string :=
   match waitpid [NoHang] pid with
   | (O, _) =>
@@ -36,7 +130,7 @@ Definition redirect_output path :=
   system.Out_channel.with_open_bin path (fun capture =>
     sequence (dup2 (output_fd capture) stdout_fd) (fun _ => dup2 stdout_fd stderr_fd)).
 
-Definition run_shell (path : string) (args : list string) command := timed "shell" (fun _ => recover (fun _ => temporary (fun output =>
+Definition isolated_shell (path : string) (args : list string) command := timed "shell" (fun _ => recover (fun _ => temporary (fun output =>
   match fork tt with
   | O => recover (fun _ => sequence (setsid tt) (fun _ =>
     sequence (redirect_input tt) (fun _ => sequence (redirect_output output) (fun _ =>
@@ -48,6 +142,9 @@ Definition run_shell (path : string) (args : list string) command := timed "shel
 
 Definition shell := run_shell "/bin/bash" ["bash"; "--noprofile"; "--norc"].
 Definition guest_shell := run_shell "/bin/sh" ["sh"].
+Definition with_shell_cleanup {A : Type} (run : unit -> A) :=
+  sequence (at_exit (fun _ => match get_cell shell_slot with
+    | Some proc => reset_shell proc | None => tt end)) run.
 
 Definition field := json.Basic.Util.member.
 Definition text_field key node := json.Basic.Util.to_string (field key node).

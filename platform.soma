@@ -71,3 +71,30 @@ Parameter pid_int : nat -> int.
 Extract Constant pid_int => "Stdlib.Fun.id".
 Definition kill_child pid :=
   recover (fun _ => kill (pid_int pid) system.Sys.sigkill) (fun _ => tt).
+
+Parameter ref_cell : Type -> Type.
+Extract Constant ref_cell "'a" => "'a ref".
+Parameter make_cell : forall {A : Type}, A -> ref_cell A.
+Extract Constant make_cell => "Stdlib.ref".
+Parameter get_cell : forall {A : Type}, ref_cell A -> A.
+Extract Constant get_cell => "Stdlib.( ! )".
+Parameter set_cell : forall {A : Type}, ref_cell A -> A -> unit.
+Extract Constant set_cell => "Stdlib.( := )".
+Parameter private_dir : string -> string -> string.
+Extract Constant private_dir => "(fun prefix suffix -> Stdlib.Filename.temp_dir ~perms:0o700 prefix suffix)".
+Parameter remove_dir : string -> unit.
+Extract Constant remove_dir => "Unix.rmdir".
+Parameter rename_path : string -> string -> unit.
+Extract Constant rename_path => "Unix.rename".
+Parameter at_exit : (unit -> unit) -> unit.
+Extract Constant at_exit => "Stdlib.at_exit".
+
+Parameter append_output : string -> system.Out_channel.t.
+Extract Constant append_output => "Stdlib.open_out_gen [Open_wronly; Open_creat; Open_append; Open_binary] 0o600".
+
+Parameter pipe_pair : unit -> fd * fd.
+Extract Constant pipe_pair => "(Unix.pipe ~cloexec:true)".
+Parameter close_fd : fd -> unit.
+Extract Constant close_fd => "Unix.close".
+Parameter notify_fd : fd -> string -> nat -> nat -> nat.
+Extract Constant notify_fd => "Unix.write_substring".

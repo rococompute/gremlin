@@ -21,11 +21,12 @@ Definition service (state : unit) :=
     let body := slice 1 (size raw) raw in
     let '(ok, result) := if same (slice 0 1 raw) "Q" then
       query_body body
+      else if same (slice 0 1 raw) "C" then (true, isolated_shell "/bin/sh" ["sh"] body)
       else (true, guest_shell body) in
     publish (cat (if ok then "1" else "0") result)).
 (** The resident market inbox starts one bounded task for each claimed request. *)
 Import chat.
-Definition main := match Host.argv tt with
+Definition main := with_shell_cleanup (fun _ => match Host.argv tt with
   | ["--rpc-worker"] => worker guest_shell
   | ["--market-request"; task] =>
     match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
@@ -36,4 +37,4 @@ Definition main := match Host.argv tt with
           (fun _ => system.exit (if ok then 0 else 1))) task
     | _ => system.exit 1 end
   | [] => Host.forever service tt
-  | _ => system.exit 2 end.
+  | _ => system.exit 2 end).

@@ -9,7 +9,7 @@ locate := Stdlib.Strings.String.index.
 same := Stdlib.Strings.String.eqb.
 nl := Stdlib.Strings.String.String (Ascii.ascii_of_nat 10) Stdlib.Strings.String.EmptyString.
 
-system_prompt := "You are a coding agent. Work in the current directory. Respond with exactly one fenced bash block and nothing else. Each command runs in a fresh shell. Files persist between commands. Inspect the files, implement the user's task, and run tests. After verification, submit by issuing exactly: echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT".
+system_prompt := "You are a coding agent. Work in the current directory. Respond with exactly one fenced bash block and nothing else. Commands share a shell for your lifetime. The current directory, variables and functions persist between actions until a shell reset is reported. Inspect the files, implement the user's task, and run tests. After verification, submit by issuing exactly: echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT".
 submit := "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT".
 
 (** Reject ambiguous replies before executing any part of them. *)
@@ -100,7 +100,10 @@ Definition prepare_context {R : Type}
     end
   | _ => ready history end.
 
-Definition drive_using {R : Type}
+(** A resident agent may need an external completion check before it submits.
+    A returned observation continues the same conversation on its remaining fuel. *)
+Definition drive_with_submission {R : Type}
+    (check_submit : ((option string -> R) -> R))
     (summarize : conversation -> ((bool * string) -> R) -> R)
     (query : conversation -> ((bool * string) -> R) -> R)
     (shell : string -> (string -> R) -> R)
@@ -115,11 +118,15 @@ Definition drive_using {R : Type}
           let observe note := turns remaining (next ++ [("user", note)]) in
           match decide reply with
           | Invalid => observe "Invalid action. Return exactly one fenced bash block."
-          | Submit => finish true "Submitted."
+          | Submit => check_submit (fun note => match note with
+              | None => finish true "Submitted."
+              | Some message => observe message end)
           | Run command => shell command observe
           end
         else finish false reply))
     end.
+
+Definition drive_using {R : Type} := @drive_with_submission R (fun next => next None).
 
 Definition drive {R : Type} (query : conversation -> ((bool * string) -> R) -> R) :=
   drive_using query query.

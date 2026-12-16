@@ -43,6 +43,10 @@ def respond():
         # Each result contains 6 KB of UTF-8 plus its final progress marker.
         op = (f"printf '%s\\n' \"$(printf '%03000d' 0 | sed 's/0/é/g')\" done-{actions}"
               if actions < ACTIONS else "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT")
+        if actions == 1:
+            op = "mkdir checkout && cd checkout && export SESSION_MARKER=alpha && " + op
+        elif actions < ACTIONS:
+            op = 'test "$PWD" = "$HOME/checkout" && test "$SESSION_MARKER" = alpha && ' + op
         answer = f"```bash\n{op}\n```"
     checkpoint.write_text(json.dumps([actions, summaries]))
     Path(args[args.index("-o") + 1]).write_text(json.dumps({"choices": [{"message": {"content": answer}}]}))

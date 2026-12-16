@@ -28,7 +28,7 @@ elif turn == 1:
     assert messages[-1]['content'].startswith('Invalid action')
     reply = '```bash\\ntest -z "$DEEPSEEK_API_KEY" && echo hello > greeting && echo checked >&2; exit 7\\n```'
 elif turn == 2:
-    assert messages[-1]['content'] == 'exit 7\\nchecked\\n', messages[-1]
+    assert messages[-1]['content'] == 'exit 7; shell reset\\nchecked\\n', messages[-1]
     reply = '```bash\\ncat greeting\\n```'
 elif turn == 3:
     assert messages[-1]['content'] == 'exit 0\\nhello\\n'

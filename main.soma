@@ -30,7 +30,7 @@ Definition run_native task :=
   | Some _ => finish false "MINI_SOMA_TRUST must be trusted or untrusted."
   end.
 Import chat.
-Definition main := match Host.argv tt with
+Definition main := with_shell_cleanup (fun _ => match Host.argv tt with
   | ["--rpc-worker"] => worker shell
   | "--mode" :: "rpc" :: flags =>
     match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
@@ -38,4 +38,4 @@ Definition main := match Host.argv tt with
       let launcher := cat (dirname (realpath executable_name)) "/scripts/chat-rpc" in
       execve launcher (system.Array.of_list (launcher :: flags)) (getenv_all tt)
     | _ => finish false "RPC requires a trusted workspace." end
-  | args => launch run_native finish args end.
+  | args => launch run_native finish args end).

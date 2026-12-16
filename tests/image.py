@@ -20,7 +20,41 @@ class Broker(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        if self.path == "/v1/list":
+            response = {"requests": []}
+        elif self.path.startswith("/v1/wait?"):
+            response = {"id": None}
+        elif self.path == "/v1/status":
+            response = {"status": "finished: every agent, as leader, found no more tasks" if len(turns) == 2 else "task 1 [open]"}
+        else:
+            return self.send_error(404)
+        data = json.dumps(response).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def reply(self, history):
+        if history[0]["content"] == "shell lifetime":
+            blocks = [
+                ("", "cd /tmp && export GREMLIN_TEST=retained && say_it() { echo \"$GREMLIN_TEST\"; }"),
+                ("exit 0", "pwd; say_it; false"),
+                ("exit 1\n/tmp\nretained\n", "false; echo after-failure; exit 7"),
+                ("exit 7; shell reset\nafter-failure\n", 'pwd; echo "value=$GREMLIN_TEST"'),
+                ("exit 0\n/home/agent\nvalue=\n", "cd /tmp; sleep 40"),
+                ("time/output limit; shell reset", "pwd"),
+                ("exit 0\n/home/agent\n", "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"),
+            ]
+            expected, action = blocks[len(turns)]
+            if turns:
+                assert history[-1]["content"].startswith(expected), history[-1]
+            return f"```bash\n{action}\n```"
+        if history[0]["content"] == "resident":
+            if turns:
+                assert len(turns) == 1 and "Your market session is still active" in history[-1]["content"]
+                assert "no request in" in history[-1]["content"]
+            return "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
         if len(turns) == 0:
             assert history == [{"role": "user", "content": "repair greeting"}]
             answer = "missing action"
@@ -28,7 +62,7 @@ class Broker(BaseHTTPRequestHandler):
             assert history[-1]["content"].startswith("Invalid action.")
             answer = "```bash\nprintf 'hello-soma\\n' > greeting; echo checked >&2; exit 7\n```"
         elif len(turns) == 2:
-            assert history[-1]["content"] == "exit 7\nchecked\n", history[-1]
+            assert history[-1]["content"] == "exit 7; shell reset\nchecked\n", history[-1]
             answer = "```bash\nbash -c 'file /bin/bash' && /bin/bash -c 'cat greeting'\n```"
         elif len(turns) == 3:
             assert history[-1]["content"].splitlines() == [
@@ -112,6 +146,10 @@ def main():
             info = tarfile.TarInfo("./etc/mini-soma.cap")
             info.size = len(contents)
             archive.addfile(info, io.BytesIO(contents))
+            inbox = f"url http://{gateway}:{broker.server_port}\ntoken guest-fixture\n".encode()
+            info = tarfile.TarInfo("./home/agent/.config/market/inbox")
+            info.size = len(inbox)
+            archive.addfile(info, io.BytesIO(inbox))
         threading.Thread(target=broker.serve_forever, daemon=True).start()
         try:
             port = broker.server_port
@@ -127,13 +165,19 @@ def main():
                 log = boot(disk, port, "gremlin 'repair greeting'", broker_env=broker_env)
                 assert "Submitted." in log and "greeting (11 bytes) -----\nhello-soma\n" in log, log
                 assert len(turns) == 5 and not errors, errors
+            turns.clear()
+            log = boot(disk, port, "gremlin resident", boot_args=["--env=AGORA_MARKET_RESIDENT=1"])
+            assert "Submitted." in log and len(turns) == 2 and not errors, (log, errors)
+            turns.clear()
+            log = boot(disk, port, "gremlin 'shell lifetime'")
+            assert "Submitted." in log and len(turns) == 7 and not errors, (log, errors)
             broker.long_task = True
             broker.actions = broker.summaries = 0
             log = boot(disk, port, "gremlin 'long task'")
             assert "Submitted." in log and broker.actions == 15 and broker.summaries >= 2 and not errors, (log, errors)
         finally:
             broker.shutdown()
-    print("HVT boot, five broker turns, built-in shell edit, exit status and persistent workspace and repeated context compaction passed")
+    print("HVT boot, broker turns, persistent shell state, exit/reset, market submission checks and repeated compaction passed")
 
 if __name__ == "__main__":
     main()
