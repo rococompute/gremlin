@@ -126,14 +126,14 @@ The native CLI refuses tasks when `MINI_SOMA_TRUST=untrusted`. Create a Gremlin 
 
 ```sh
 id=$(agora thread new --agent gremlin --repo ./project --goal goal.md --untrusted-provider \
-     --disclose src/example.soma --gremlin-provider deepseek)
+     --disclose src/example.soma --gremlin-provider deepseek --self-merge off)
 agora thread start "$id"
 agora thread pending "$id"
 ```
 
-The default guest broker route is `chatgpt`. Each `--disclose` authorizes the provider to see and propose edits to one tracked text file. Omitting the option starts with an empty file list. The goal also reaches the provider. A completed edit becomes a pending landing for independent review.
+The default guest broker route is `chatgpt`. Each `--disclose` authorizes the provider to see and propose edits to one tracked text file. Omitting the option starts with an empty file list. The goal also reaches the provider. The host merges a completed edit by default. Create the thread with `--self-merge off` to require operator review.
 
-The restricted guest never runs the model's text as code. Its replies are parsed as a fenced `tool` block with one verb per reply, all over the disclosed in-memory file list: `list`, `read NAME`, `write NAME` + replacement text, `find SUBSTRING`, `grep SUBSTRING`, `apply_patch` + a Codex-format patch (`*** Begin Patch` / `*** Update File: NAME` / `@@` hunks / `*** End Patch`), `check NAME` (runs the provisioned Soma checker on the workspace), `status` and `log` (jj, when provisioned), `diff`, and `submit`. Adding, deleting or moving files is refused. Unknown verbs and malformed blocks are refused, and only the host performs the reviewed filesystem write at submit.
+The restricted guest never runs the model's text as code. Its replies are parsed as a fenced `tool` block with one verb per reply, all over the disclosed in-memory file list: `list`, `read NAME`, `write NAME` + replacement text, `find SUBSTRING`, `grep SUBSTRING`, `apply_patch` + a Codex-format patch (`*** Begin Patch` / `*** Update File: NAME` / `@@` hunks / `*** End Patch`), `check NAME` (runs the provisioned Soma checker on the workspace), `status` and `log` (jj, when provisioned), `diff`, and `submit`. Adding, deleting or moving files is refused. Unknown verbs and malformed blocks are refused, and only the host performs the repository update at submit.
 
 For DeepSeek, set `MINI_SOMA_PROVIDER=deepseek` and `DEEPSEEK_API_KEY`. `DEEPSEEK_MODEL` defaults to `deepseek-flash`. Bash inherits a minimal environment, executes with the invoking user's filesystem permissions, and uses the workspace as HOME. Commands share the working directory, variables, and functions across model turns. Each block returns its combined output and the final shell status. An explicit shell exit or a time/output limit resets the shell for the next action and reports the reset. The runner enforces a 30-second shell deadline, monitors the output file size, and returns up to 8 KiB of output per action. A submission records the model's decision to finish.
 
