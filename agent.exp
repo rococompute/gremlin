@@ -1,32 +1,17 @@
-(** A single fenced Bash block containing [ls] parses as the command [ls]. *)
-Local Definition fenced_bash (command : string) :=
-  cat "```bash" (cat nl (cat command (cat nl "```"))).
+Example shell_example_is_prose :
+  decide "T```bash ls```" = Say "```bash ls```".
+Proof. reflexivity. Qed.
 
-Example valid_soma_action : command_of (fenced_bash "ls") = Some "ls".
-Proof.
-  Computing, we conclude that Some "ls" = Some "ls".
-Qed.
+Example tool_call_is_an_action : decide "Cls" = Run "ls".
+Proof. reflexivity. Qed.
 
-(** When a reply contains two fenced blocks, the parser rejects the whole reply. *)
-Example reject_multiple_actions :
-  command_of (cat (fenced_bash "ls") (cat nl (fenced_bash "pwd"))) = None.
-Proof.
-  Computing, we conclude that @None string = None.
-Qed.
+Example submission_requires_a_tool_call : decide (cat "T" submit) = Say submit.
+Proof. reflexivity. Qed.
 
-(** The submission command also needs a Bash fence. *)
-Example reject_unfenced_submit : command_of submit = None.
-Proof.
-  Computing, we conclude that @None string = None.
-Qed.
-
-(** When every reply is invalid, the run ends with the turn-limit message. *)
-Example invalid_replies_use_the_budget :
-  drive (fun _ next => next (true, "invalid")) (fun _ _ => "unexpected shell")
-    (fun _ message => message) 12 [] = "Model turn limit reached.".
-Proof.
-  Computing, we conclude that "Model turn limit reached." = "Model turn limit reached.".
-Qed.
+Example conversational_answer_finishes_without_a_shell :
+  drive (fun _ next => next (true, "THello")) (fun _ _ => "unexpected shell")
+    (fun _ message => message) 12 [] = "Hello".
+Proof. reflexivity. Qed.
 
 (** When the first query fails, the run returns the provider's message before calling the shell. *)
 Example provider_error_stops_before_shell :
@@ -43,7 +28,7 @@ Example unfinished_submission_resumes :
     (fun next => next (Some "still working"))
     (fun _ _ => "unexpected compaction")
     (fun h next => match h with
-      | [] => next (true, fenced_bash submit)
+      | [] => next (true, cat "C" submit)
       | _ => if same (snd (List.last h ("",""))) "still working"
              then next (false, "resumed") else "lost nudge" end)
     (fun _ _ => "unexpected shell") (fun _ message => message) 2 [] = "resumed".
@@ -53,7 +38,7 @@ Qed.
 
 Example unfinished_submission_respects_last_turn :
   drive_with_submission (fun next => next (Some "still working"))
-    (fun _ _ => "unexpected compaction") (fun _ next => next (true, fenced_bash submit))
+    (fun _ _ => "unexpected compaction") (fun _ next => next (true, cat "C" submit))
     (fun _ _ => "unexpected shell") (fun _ message => message) 1 [] = "Model turn limit reached.".
 Proof.
   Computing, we conclude that "Model turn limit reached." = "Model turn limit reached.".

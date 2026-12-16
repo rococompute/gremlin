@@ -1,6 +1,6 @@
 # Gremlin
 
-A shell-only coding agent written in Soma. The native CLI and the Solo5/HVT image use the same turn loop in [agent.soma](agent.soma). It asks ChatGPT by default (or DeepSeek when selected) for a single action in a `bash` fence, runs successive actions in one persistent shell, returns status and output to the conversation, and stops on submission or when its action budget is exhausted. The default budget is 100,000 action requests. Set `MINI_SOMA_TURNS` to a decimal count to override it. The reference workflow is [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent/tree/04d809c).
+Gremlin is a general-purpose agent written in Soma. It can answer conversationally or call `run_bash(command)` to work in its persistent shell. ChatGPT and DeepSeek receive a structured tool definition. A shell example in an assistant message is displayed as text. An assistant answer completes a turn. Resident market agents check the market before concluding an assignment. The default budget is 100,000 action requests. Set `MINI_SOMA_TURNS` to a decimal count to override it. The reference workflow is [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent/tree/04d809c).
 
 [image.soma](image.soma) is compiled into the ARM64 HVT and called directly by Kykeon's boot sequence. It holds the conversation, chooses when to query or execute, and handles submission. Guest actions run in Kykeon’s built-in `/bin/sh`. When the guest includes jj, `git status` suggests `jj st` and exits with status 1. The native CLI uses the host’s Bash. In the guest, both `bash` and `/bin/bash` invoke that same Kykeon shell. The disk contains curl, its dependencies, and a small [Soma I/O worker](helper.soma). The worker performs one operation at a time through a pair of guest files. The [provider and shell operations](effects.soma) are shared with the native CLI. The application uses typed library bindings and compiler-generated OCaml.
 
@@ -264,6 +264,8 @@ An already dispatched shell command may still complete.
 
 Native RPC uses the selected provider and stores the transcript and compacted
 model context in the workspace's private `.gremlin-sessions/` directory.
-For a kept Agora guest, use `agora thread start ID --rpc` and
-`agora thread rpc ID`. The host journals conversation state and the guest
+Starting a trusted Gremlin thread enables its chat relay. Use its C12 pane or
+`agora thread rpc ID` to send follow-ups and read the conversation. An assignment
+thread starts its goal on first connection from the guest and keeps its plan.
+Market participants accept operator messages through their own market inbox. The host journals conversation state and the guest
 performs model and shell operations under its existing grants.

@@ -24,11 +24,10 @@ Definition step (run_shell : string -> string) line :=
   else if same op "model" then
     let history := List.map working_message (json.Basic.Util.to_list (field "context" cmd)) in
     prepare_context (fun h next => next (query h)) history (fun context =>
-      let '(ok, reply) := query context in
-      if ok then match command_of reply with
-      | Some command => obj [("command",quoted command);("context",messages context)]
-      | None => obj [("answer",quoted reply);("context",messages context)]
-      end else obj [("error",quoted reply)])
+      let '(ok, reply) := bash_query context in
+      if ok then obj [(if same (slice 0 1 reply) "C" then "command" else "answer",
+        quoted (slice 1 (size reply) reply));("context",messages context);
+        ("commentary",quoted (if same (slice 0 1 reply) "C" then get_cell tool_commentary else ""))] else obj [("error",quoted reply)])
   else obj [("error",quoted "Unknown chat worker operation")].
 
 Definition worker (run_shell : string -> string) :=

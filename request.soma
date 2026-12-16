@@ -56,3 +56,60 @@ Definition query_payload (env : string -> option string) history :=
       (match broker with Some _ => true | None => false end) history
   | UnknownProvider _ => ""
   end.
+
+(** Tool history is stored as command/output pairs so compaction can clip large
+    results before serialization. IDs need only be unique within this replay. *)
+Inductive tool_api := Responses | MessagesAPI | Completions.
+Definition array (xs : list string) := cat "[" (cat (textlib.concat "," xs) "]").
+Definition bash_arguments command := obj [("command",quoted command)].
+Definition bash_schema := obj [("type",quoted "object");
+  ("properties",obj [("command",obj [("type",quoted "string")])]);
+  ("required",array [quoted "command"]);("additionalProperties","false")].
+Definition bash_tool api :=
+  let fields := [("name",quoted "run_bash");
+    ("description",quoted "Execute a command in the persistent workspace shell and return its exit status and output.")] in
+  match api with
+  | Responses => obj ([("type",quoted "function")] ++ fields ++ [("parameters",bash_schema)])
+  | MessagesAPI => obj (fields ++ [("input_schema",bash_schema)])
+  | Completions => obj [("type",quoted "function");("function",obj (fields ++ [("parameters",bash_schema)]))]
+  end.
+Definition tool_exchange api id command output :=
+  let args := bash_arguments command in
+  let msg role content := obj [("role",quoted role);("content",content)] in
+  match api with
+  | Responses => [obj [("type",quoted "function_call");("name",quoted "run_bash");
+      ("call_id",quoted id);("arguments",quoted args)];
+      obj [("type",quoted "function_call_output");("call_id",quoted id);("output",quoted output)]]
+  | MessagesAPI => [msg "assistant" (array [obj [("type",quoted "tool_use");("id",quoted id);
+      ("name",quoted "run_bash");("input",args)]]);msg "user" (array [obj [("type",quoted "tool_result");
+      ("tool_use_id",quoted id);("content",quoted output)]])]
+  | Completions => [obj [("role",quoted "assistant");("tool_calls",array [obj [("id",quoted id);
+      ("type",quoted "function");("function",obj [("name",quoted "run_bash");("arguments",quoted args)])]])];
+      obj [("role",quoted "tool");("tool_call_id",quoted id);("content",quoted output)]]
+  end.
+Fixpoint tool_history api n (history : conversation) := match history with
+  | [] => []
+  | (role,content) :: rest =>
+    let ordinary := fun _ : unit => obj [("role",quoted (if same role "run_bash" then "assistant"
+      else if same role "tool" then "user" else role));("content",quoted content)] :: tool_history api n rest in
+    match rest with
+    | ("tool", output) :: tail => if same role "run_bash" then
+        tool_exchange api (cat "call_" (system.string_of_int n)) content output ++ tool_history api (S n) tail
+        else ordinary tt
+    | _ => ordinary tt end
+  end.
+Definition bash_payload env history :=
+  let policy := quoted (snd (List.hd ("","") history)) in
+  match configured_backend env with
+  | ChatGPT _ => obj [("model",quoted (match env "MINI_SOMA_OPENAI_MODEL" with Some m => m | None => "gpt-6.2-sol" end));
+    ("instructions",policy);("input",array (tool_history Responses 1 (List.tl history)));
+    ("tools",array [bash_tool Responses]);("parallel_tool_calls","false");("stream","true");("store","false")]
+  | DeepSeek broker =>
+    let api := match broker with Some _ => MessagesAPI | None => Completions end in
+    obj ([("model",quoted (match env "DEEPSEEK_MODEL" with Some m => m | None => "deepseek-flash" end));
+      ("max_tokens","2048");("tools",array [bash_tool api])] ++ match broker with
+      | Some _ => [("system",policy);("messages",array (tool_history api 1 (List.tl history)))]
+      | None => [("thinking",obj [("type",quoted "disabled")]);("messages",array (tool_history api 1 history))]
+      end)
+  | UnknownProvider _ => ""
+  end.

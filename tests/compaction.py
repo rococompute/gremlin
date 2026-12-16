@@ -47,9 +47,14 @@ def respond():
             op = "mkdir checkout && cd checkout && export SESSION_MARKER=alpha && " + op
         elif actions < ACTIONS:
             op = 'test "$PWD" = "$HOME/checkout" && test "$SESSION_MARKER" = alpha && ' + op
-        answer = f"```bash\n{op}\n```"
+        answer = None
     checkpoint.write_text(json.dumps([actions, summaries]))
-    Path(args[args.index("-o") + 1]).write_text(json.dumps({"choices": [{"message": {"content": answer}}]}))
+    message = {"content": answer}
+    if answer is None:
+        assert payload["tools"][0]["function"]["name"] == "run_bash"
+        message["tool_calls"] = [{"id": "test", "type": "function", "function": {
+            "name": "run_bash", "arguments": json.dumps({"command": op})}}]
+    Path(args[args.index("-o") + 1]).write_text(json.dumps({"choices": [{"message": message}]}))
     print("200", end="")
 
 

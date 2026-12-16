@@ -35,13 +35,13 @@ def check(host):
                 assert self.headers["Authorization"] == "Bearer fixture-model"
                 if turns:
                     assert turns == ["ask", "done"]
-                    assert "shell-ok" in payload["input"][-1]["content"]
+                    assert "shell-ok" in payload["input"][-1]["output"]
                     command = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
                 else:
                     command = "/usr/bin/thread done compact && echo shell-ok"
                 turns.append("ask")
-                message = {"type": "message", "role": "assistant", "content": [
-                    {"type": "output_text", "text": f"```bash\n{command}\n```"}]}
+                message = {"type": "function_call", "name": "run_bash", "call_id": "fixture",
+                           "arguments": json.dumps({"command": command})}
                 event = {"type": "response.completed", "response": {"status": "completed", "output": [message]}}
                 data = ("data: " + json.dumps(event) + "\r\n\r\n").encode()
             self.send_response(200)

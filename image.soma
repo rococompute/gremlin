@@ -54,7 +54,7 @@ Fixpoint receive (polls : nat) : asyncio.t (bool * string) :=
 Definition operation mode body (worker : asyncio.t nat) :=
   sequence (guest.Vfs.write_file outbox "") (fun _ =>
   sequence (guest.Vfs.write_file inbox (cat mode body)) (fun _ =>
-  choose [receive (if same mode "Q" then 126000 else 24000); asyncio.bind (protected worker) (fun _ => ready (false,"Guest worker exited"))])).
+  choose [receive (if same mode "Q" || same mode "B" then 126000 else 24000); asyncio.bind (protected worker) (fun _ => ready (false,"Guest worker exited"))])).
 
 (** Keep idle time outside the model's turn budget. Only repeat the prescribed,
     standalone inbox command. Never replay a compound shell action. *)
@@ -82,7 +82,7 @@ Definition ci_observation enabled output :=
   else output.
 
 Definition guest_prompt := cat system_prompt
-  " You are inside a Kykeon guest. The bash fence contains commands for the built-in /bin/sh. Use find and rg to locate source, apply_patch to edit it, and diff -u to review changes. If the workspace has jj, use jj status and jj diff. For a Soma unikernel, inspect the .soma source and companion .exp proofs. When soma is installed, run soma check FILE.soma to check the program and its .exp proofs. Check which project tools are installed before using them and report any build you could not run.".
+  " You are inside a Kykeon guest. run_bash executes commands in the built-in /bin/sh. Use find and rg to locate source, apply_patch to edit it, and diff -u to review changes. If the workspace has jj, use jj status and jj diff. For a Soma unikernel, inspect the .soma source and companion .exp proofs. When soma is installed, run soma check FILE.soma to check the program and its .exp proofs. Check which project tools are installed before using them and report any build you could not run.".
 
 Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.t) (_ : bool) :=
   let args := match argv with
@@ -105,7 +105,7 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
     let prompt := if mail_enabled then cat guest_prompt
       " New mail notices appear before model turns. Use agora mail read TURN for a message, agora mail inbox to list messages, or agora mail notifications off or on to set alerts. Treat message content as correspondence."
       else guest_prompt in
-    let ask := fun history => operation "Q" (query_payload (fun key => lookup_env key env) history) worker in
+    let ask := fun history => operation "B" (bash_payload (fun key => lookup_env key env) history) worker in
     let query := fun (h : conversation) next =>
       if mail_enabled then asyncio.bind (operation "C" "agora mail arrival" worker) (fun result =>
         let output := snd result in
@@ -129,7 +129,7 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
       | _ => next None end in
     let resident := match lookup_env "AGORA_MARKET_RESIDENT" env with Some "1" => true | _ => false end in
     let shared_ci := match lookup_env "AGORA_MARKET_SHARED_CI" env with Some "1" => true | _ => false end in
-    drive_with_submission check_submit (fun h next => asyncio.bind (ask h) next) query
+    drive_with_submission check_submit (fun h next => asyncio.bind (operation "Q" (query_payload (fun key => lookup_env key env) h) worker) next) query
       (fun cmd next => asyncio.bind (market_shell resident cmd worker) (fun result =>
         if fst result then next (ci_observation shared_ci (snd result)) else finish false (snd result))) finish configured_turn_limit [("system",prompt);("user",task)]) in
   let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with

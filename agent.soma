@@ -9,29 +9,17 @@ locate := Stdlib.Strings.String.index.
 same := Stdlib.Strings.String.eqb.
 nl := Stdlib.Strings.String.String (Ascii.ascii_of_nat 10) Stdlib.Strings.String.EmptyString.
 
-system_prompt := "You are a coding agent. Work in the current directory. Respond with exactly one fenced bash block and nothing else. Commands share a shell for your lifetime. The current directory, variables and functions persist between actions until a shell reset is reported. Inspect the files, implement the user's task, and run tests. After verification, submit by issuing exactly: echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT".
+system_prompt := "You are a general-purpose agent. Follow instructions in the current directory and remember to have fun. Use run_bash when you need to inspect or change the workspace. Commands share a shell for your lifetime. The current directory, variables and functions persist between actions until a shell reset is reported. Answer conversational requests directly. For workspace assignments, inspect the relevant files, do the work, verify it, and report the result.".
 submit := "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT".
 
-(** Reject ambiguous replies before executing any part of them. *)
-command_of (reply : string) : option string :=
-  let opening := cat "```bash" nl in
-  match locate 0 opening reply with
-  | Some O =>
-    let body := slice (size opening) (size reply) reply in
-    match locate 0 (cat nl "```") body with
-    | Some n =>
-      let tail := slice (n + 4) (size body) body in
-      if same tail "" || same tail nl then Some (slice 0 n body) else None
-    | None => None end
-  | _ => None end.
-
-
-Inductive action := Invalid | Submit | Run (command : string).
+(** The query worker tags completed provider tool calls with C and prose with T.
+    Only provider-decoded commands can enter the persistent shell. *)
+Inductive action := Say (text : string) | Submit | Run (command : string).
 Definition decide reply :=
-  match command_of reply with
-  | None => Invalid
-  | Some command => if same command submit then Submit else Run command
-  end.
+  let content := slice 1 (size reply) reply in
+  if same (slice 0 1 reply) "C" then
+    if same content submit then Submit else Run content
+  else Say content.
 
 Definition conversation := list (string * string).
 (** Count content bytes plus a per-message allowance. This is a working-memory
@@ -114,14 +102,18 @@ Definition drive_with_submission {R : Type}
     | S remaining => prepare_context summarize history (fun context => query context (fun result =>
         let '(ok, reply) := result in
         if ok then
-          let next := context ++ [("assistant", reply)] in
+          let content := slice 1 (size reply) reply in
+          let next := context ++ [("assistant", content)] in
           let observe note := turns remaining (next ++ [("user", note)]) in
           match decide reply with
-          | Invalid => observe "Invalid action. Return exactly one fenced bash block."
+          | Say text => check_submit (fun note => match note with
+              | None => finish true text
+              | Some message => observe message end)
           | Submit => check_submit (fun note => match note with
               | None => finish true "Submitted."
               | Some message => observe message end)
-          | Run command => shell command observe
+          | Run command => shell command (fun output => turns remaining
+              (context ++ [("run_bash", command); ("tool", output)]))
           end
         else finish false reply))
     end.

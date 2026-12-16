@@ -178,14 +178,45 @@ Definition message_text item :=
   then textlib.concat "" (List.map (fun part =>
     if same (text_field "type" part) "output_text" then text_field "text" part else "")
     (json.Basic.Util.to_list (field "content" item))) else "".
-Definition response_event data : option (bool * string) :=
+(** A tool discriminator comes only from provider metadata. Prefix every prose
+    answer separately, even when its text looks exactly like a shell action. *)
+Definition tool_commentary := make_cell "".
+Definition tool_answer (calls : list json.Basic.t) (get_args : json.Basic.t -> string * json.Basic.t) prose :=
+  match calls with
+  | [] => cat "T" prose
+  | [call] =>
+    let '(name, args) := get_args call in
+    if same name "run_bash" then
+      sequence (set_cell tool_commentary prose) (fun _ =>
+      sequence (if same prose "" then tt else market_event "activity" prose)
+        (fun _ => cat "C" (text_field "command" args)))
+    else system.failwith "Unexpected model tool"
+  | _ => system.failwith "Expected one run_bash call at a time" end.
+Definition deepseek_answer (broker : bool) raw :=
+  let data := json.Basic.from_string raw in
+  if broker then
+    let parts := json.Basic.Util.to_list (field "content" data) in
+    tool_answer (List.filter (fun p => same (text_field "type" p) "tool_use") parts)
+      (fun p => (text_field "name" p, field "input" p)) (response_text true raw)
+  else
+    let msg := field "message" (json.Basic.Util.index 0 (field "choices" data)) in
+    let calls := recover (fun _ => json.Basic.Util.to_list (field "tool_calls" msg)) (fun _ => []) in
+    tool_answer calls (fun c => let f := field "function" c in
+      (text_field "name" f,json.Basic.from_string (text_field "arguments" f)))
+      (recover (fun _ => text_field "content" msg) (fun _ => "")).
+Definition response_event (tools : bool) data : option (bool * string) :=
   if same data "[DONE]" then Some (false, "Missing completed ChatGPT response") else
   let event := json.Basic.from_string data in
   let kind := text_field "type" event in
   if same kind "response.completed" then
     let response := field "response" event in
     if same (text_field "status" response) "completed" then
-      let answer := textlib.concat "" (List.map message_text (json.Basic.Util.to_list (field "output" response))) in
+      let parts := json.Basic.Util.to_list (field "output" response) in
+      let prose := textlib.concat "" (List.map message_text parts) in
+      let answer := if tools then tool_answer
+        (List.filter (fun p => same (text_field "type" p) "function_call") parts)
+        (fun p => (text_field "name" p,json.Basic.from_string (text_field "arguments" p))) prose
+        else prose in
       Some (if same answer "" then (false,"Empty ChatGPT response") else (true,answer))
     else Some (false,"Incomplete ChatGPT response")
   else if same kind "response.failed" || same kind "response.incomplete" || same kind "error"
@@ -197,7 +228,7 @@ Definition response_event data : option (bool * string) :=
 Definition append_event buffer part :=
   if Nat.leb (streaming.Buffer.length buffer + size part) 8388608 then streaming.Buffer.add_string buffer part
   else system.failwith "ChatGPT stream event exceeds 8 MiB".
-Definition stream_response pipe :=
+Definition stream_response tools pipe :=
   let line := streaming.Buffer.create 4096 in
   let event := streaming.Buffer.create 4096 in
   let answer := make_cell (@None (bool * string)) in
@@ -205,7 +236,7 @@ Definition stream_response pipe :=
     if Nat.eqb (streaming.Buffer.length event) 0 then tt else
     let data := streaming.Buffer.contents event in
     sequence (streaming.Buffer.clear event) (fun _ =>
-      match get_cell answer with Some _ => tt | None => set_cell answer (response_event (textlib.trim data)) end) in
+      match get_cell answer with Some _ => tt | None => set_cell answer (response_event tools (textlib.trim data)) end) in
   let finish_line := fun _ : unit =>
     let value := streaming.Buffer.contents line in
     sequence (streaming.Buffer.clear line) (fun _ =>
@@ -230,7 +261,7 @@ Definition stream_response pipe :=
         | None => (false,"ChatGPT stream ended before completion") | Some result => result end
       else (false,cat "ChatGPT HTTP " code))).
 
-Definition post (url key body : string) (broker chatgpt : bool) :=
+Definition post (url key body : string) (broker chatgpt tools : bool) :=
   temporary (fun request => temporary (fun response => temporary (fun config =>
   sequence (write_file request body) (fun _ =>
   sequence (write_file config (cat "header = ""Authorization: Bearer " (cat key (cat """" nl)))) (fun _ =>
@@ -243,7 +274,7 @@ Definition post (url key body : string) (broker chatgpt : bool) :=
     | (true, (_, [pid; pipe])) =>
       system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt)) (fun _ =>
       let aborted := make_cell false in
-      let parsed := if chatgpt then recover (fun _ => stream_response pipe)
+      let parsed := if chatgpt then recover (fun _ => stream_response tools pipe)
         (fun error => sequence (set_cell aborted true) (fun _ =>
           sequence (Host.kill_pid pid) (fun _ => (false,system.Printexc.to_string error))))
         else (false,"") in
@@ -251,7 +282,7 @@ Definition post (url key body : string) (broker chatgpt : bool) :=
       | (true, (_, ["exit"; "0"])) =>
         if chatgpt then parsed else match Host.sock_read pipe with
         | (_, (_, ["bytes"; code])) => if same code "200" then
-            if Nat.leb (file_size response) 8388608 then (true,response_text broker (read_file response)) else (false,"DeepSeek response exceeds 8 MiB")
+            if Nat.leb (file_size response) 8388608 then (true,(if tools then deepseek_answer else response_text) broker (read_file response)) else (false,"DeepSeek response exceeds 8 MiB")
             else (false,cat (if chatgpt then "ChatGPT HTTP " else "DeepSeek HTTP ") (cat code (cat ": " (read_prefix response 500))))
         | _ => (false,"Missing HTTP status")
         end
@@ -259,7 +290,7 @@ Definition post (url key body : string) (broker chatgpt : bool) :=
       end)
     | (_, (_, detail)) => (false,cat "curl: " (textlib.concat " " detail))
     end))))).
-Definition perform_query (body : string) := timed "model" (fun _ => recover (fun _ =>
+Definition perform_query tools (body : string) := timed "model" (fun _ => recover (fun _ =>
   match configured_backend system.Sys.getenv_opt with
   | UnknownProvider name => (false, cat "Unknown MINI_SOMA_PROVIDER: " name)
   | ChatGPT None => (false, "Set MINI_SOMA_BROKER to the host ChatGPT broker in the guest")
@@ -275,10 +306,10 @@ Definition perform_query (body : string) := timed "model" (fun _ => recover (fun
       match system.Sys.getenv_opt "DEEPSEEK_API_KEY" with Some value => value | None => "" end)
     end in
   if same key "" then (false, if chatgpt then "Missing ChatGPT broker capability" else "Missing DEEPSEEK_API_KEY")
-  else if usable_key key then post url key body (match broker with Some _ => true | None => false end) chatgpt
+  else if usable_key key then post url key body (match broker with Some _ => true | None => false end) chatgpt tools
   else (false, if chatgpt then "Invalid ChatGPT broker capability" else "Invalid DEEPSEEK_API_KEY") end)
   (fun error => (false,system.Printexc.to_string error))).
-Definition query_body (body : string) :=
+Definition query_body (tools : bool) (body : string) :=
   let is_summary := match system.Sys.getenv_opt "GREMLIN_MARKET_TRANSCRIPT" with
     | Some "1" => recover (fun _ =>
         let payload := json.Basic.from_string body in
@@ -288,12 +319,14 @@ Definition query_body (body : string) :=
         same policy summary_instruction) (fun _ => false)
     | _ => false end in
   sequence (market_event (if is_summary then "compacting" else "thinking") "") (fun _ =>
-    let result := perform_query body in
+    let result := perform_query tools body in
     let '(ok,reply) := result in
     sequence (if is_summary then market_event "compacted" ""
       else if negb ok then market_event "error" reply
-      else match decide reply with
-        | Invalid => market_event "rejected" reply
+      else if negb tools then tt else match decide reply with
+        | Say text => market_event "activity" text
         | Submit => market_event "submit" ""
         | Run _ => tt end) (fun _ => result)).
-Definition query history := query_body (query_payload system.Sys.getenv_opt history).
+Definition query history := query_body false (query_payload system.Sys.getenv_opt history).
+
+Definition bash_query history := query_body true (bash_payload system.Sys.getenv_opt history).

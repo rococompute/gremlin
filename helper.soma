@@ -20,7 +20,8 @@ Definition service (state : unit) :=
   else sequence (write_file inbox "") (fun _ =>
     let body := slice 1 (size raw) raw in
     let '(ok, result) := if same (slice 0 1 raw) "Q" then
-      query_body body
+      query_body false body
+      else if same (slice 0 1 raw) "B" then query_body true body
       else if same (slice 0 1 raw) "C" then (true, isolated_shell "/bin/sh" ["sh"] body)
       else (true, guest_shell body) in
     publish (cat (if ok then "1" else "0") result)).
@@ -31,7 +32,7 @@ Definition main := with_shell_cleanup (fun _ => match Host.argv tt with
   | ["--market-request"; task] =>
     match system.Sys.getenv_opt "MINI_SOMA_TRUST" with
     | None | Some "trusted" =>
-      run_task (fun history next => next (query history))
+      run_task (fun history next => next (if same (snd (List.hd ("","") history)) summary_instruction then query history else bash_query history))
         (fun command next => next (guest_shell command))
         (fun ok message => sequence (system.print_endline message)
           (fun _ => system.exit (if ok then 0 else 1))) task

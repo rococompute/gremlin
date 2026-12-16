@@ -17,7 +17,8 @@ class Stream(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert payload["tools"][0]["name"] == "run_bash"
         self.server.requests += 1
         assert self.path == "/chatgpt/codex/responses"
         assert self.headers["Authorization"] == "Bearer test-cap"
@@ -25,8 +26,8 @@ class Stream(BaseHTTPRequestHandler):
         terminal = self.server.terminal
         if terminal in ("complete", "truncated", "slow"):
             events.append({"type": "response.completed", "response": {"status": "completed",
-                           "output": [{"type": "message", "role": "assistant", "content": [
-                               {"type": "output_text", "text": "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"}]}]}})
+                           "output": [{"type": "function_call", "name": "run_bash", "call_id": "test",
+                                       "arguments": json.dumps({"command":"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"})}]}})
         elif terminal:
             events.append({"type": terminal})
         body = b"".join(("data: " + json.dumps(event) + "\r\n\r\n").encode() for event in events)

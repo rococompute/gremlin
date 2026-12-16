@@ -87,20 +87,17 @@ class Broker(BaseHTTPRequestHandler):
             return "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
         if len(turns) == 0:
             assert history == [{"role": "user", "content": "repair greeting"}]
-            answer = "missing action"
-        elif len(turns) == 1:
-            assert history[-1]["content"].startswith("Invalid action.")
             answer = "```bash\nprintf 'hello-soma\\n' > greeting; echo checked >&2; exit 7\n```"
-        elif len(turns) == 2:
+        elif len(turns) == 1:
             assert history[-1]["content"] == "exit 7; shell reset\nchecked\n", history[-1]
             answer = "```bash\nbash -c 'file /bin/bash' && /bin/bash -c 'cat greeting'\n```"
-        elif len(turns) == 3:
+        elif len(turns) == 2:
             assert history[-1]["content"].splitlines() == [
                 "exit 0", "/bin/bash: ELF 64-bit LSB executable, ARM aarch64 (kykeon builtin)", "hello-soma"
             ], history[-1]
             answer = "```bash\ngit status\n```"
         else:
-            assert len(turns) == 4
+            assert len(turns) == 3
             assert history[-1]["content"].startswith("exit 128\nfatal: not a git repository"), history[-1]
             answer = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
         return answer
@@ -122,6 +119,12 @@ class Broker(BaseHTTPRequestHandler):
             else:
                 assert data["system"] and data["model"] == "deepseek-flash"
                 history = data["messages"]
+            # Normalize provider-specific observations for the guest scenarios below.
+            for i, item in enumerate(history):
+                if item.get("type") == "function_call_output":
+                    history[i] = {"role": "tool", "content": item["output"]}
+                elif isinstance(item.get("content"), list) and item["content"][0]["type"] == "tool_result":
+                    history[i] = {"role": "tool", "content": item["content"][0]["content"]}
             if getattr(self.server, "long_task", False):
                 instruction = data["instructions"] if chatgpt else data["system"]
                 if instruction.startswith("Maintain a concise factual handoff"):
@@ -136,20 +139,28 @@ class Broker(BaseHTTPRequestHandler):
                     if self.server.actions == 15:
                         answer = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
                     else:
-                        answer = ("keep-marker-731" if self.server.actions == 1 else "invalid") + "x" * 5900
+                        answer = "```bash\n: keep-marker-731 " + "x" * 5900 + "\n```"
             else:
                 answer = self.reply(history)
+            command = answer[8:-4] if answer.startswith("```bash\n") else None
+            if command:
+                assert data["tools"][0]["name"] == "run_bash"
             turns.append(answer)
             if chatgpt:
                 message = {"type": "message", "role": "assistant",
                            "content": [{"type": "output_text", "text": answer}]}
+                if command:
+                    message = {"type":"function_call", "name":"run_bash", "call_id":"fixture",
+                               "arguments":json.dumps({"command":command})}
                 event = {"type": "response.completed", "response": {"status": "completed", "output": [message]}}
                 body = ("event: response.completed\r\ndata: " + json.dumps(event) + "\r\n\r\n").encode()
                 if history[0]["content"] == "resident" and len(turns) == 1:
                     delta = b'data: {"type":"response.output_text.delta","delta":"' + b"x" * 8192 + b'"}\r\n\r\n'
                     body = delta * 288 + body
             else:
-                body = json.dumps({"content": [{"type": "text", "text": answer}]}).encode()
+                block = ({"type":"tool_use", "name":"run_bash", "id":"fixture", "input":{"command":command}}
+                         if command else {"type":"text", "text":answer})
+                body = json.dumps({"content":[block]}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -204,11 +215,11 @@ def main():
                 events = [json.loads(line.removeprefix("GREMLIN_EVENT ")) for line in log.partition("----- screen (final) -----")[0].splitlines()
                           if line.startswith("GREMLIN_EVENT ")]
                 kinds = [event["kind"] for event in events]
-                assert "rejected" in kinds and "submit" in kinds, kinds
+                assert "submit" in kinds, kinds
                 assert any(event["kind"] == "command" and "echo checked" in event["text"] for event in events)
                 assert any(event["kind"] == "result" and event["text"].startswith("exit 7") for event in events)
                 assert "Submitted." in log and "greeting (11 bytes) -----\nhello-soma\n" in log, log
-                assert len(turns) == 5 and not errors, errors
+                assert len(turns) == 4 and not errors, errors
             turns.clear()
             log = boot(disk, port, "gremlin resident", boot_args=["--env=AGORA_MARKET_RESIDENT=1"])
             assert "Submitted." in log and len(turns) == 2 and not errors, (log, errors)

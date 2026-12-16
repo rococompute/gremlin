@@ -23,19 +23,20 @@ messages = payload['messages']
 turn = len([m for m in messages if m['role']=='assistant'])
 if turn == 0:
     assert messages[-1]['content'] == 'fix "greeting"'
-    reply = 'missing action'
+    reply = 'test -z "$DEEPSEEK_API_KEY" && echo hello > greeting && echo checked >&2; exit 7'
 elif turn == 1:
-    assert messages[-1]['content'].startswith('Invalid action')
-    reply = '```bash\\ntest -z "$DEEPSEEK_API_KEY" && echo hello > greeting && echo checked >&2; exit 7\\n```'
-elif turn == 2:
     assert messages[-1]['content'] == 'exit 7; shell reset\\nchecked\\n', messages[-1]
-    reply = '```bash\\ncat greeting\\n```'
-elif turn == 3:
+    reply = 'cat greeting'
+elif turn == 2:
     assert messages[-1]['content'] == 'exit 0\\nhello\\n'
-    reply = '```bash\\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\n```'
+    reply = '```bash\\ntouch unexpected\\n```'
 else:
     raise RuntimeError('extra request')
-Path(args[args.index('-o')+1]).write_text(json.dumps({'choices':[{'message':{'content':reply}}]}))
+assert payload['tools'][0]['function']['name'] == 'run_bash'
+msg = {'content': None, 'tool_calls':[{
+    'type':'function','id':'one','function':{'name':'run_bash','arguments':json.dumps({'command':reply})}}]}
+if turn == 2: msg = {'content': reply}
+Path(args[args.index('-o')+1]).write_text(json.dumps({'choices':[{'message':msg}]}))
 print('200',end='')
 """)
         curl.chmod(0o755)
@@ -52,7 +53,8 @@ print('200',end='')
                 assert not (root / 'curl-called').exists()
         proc = subprocess.run([project / 'main.exe', 'fix "greeting"'], cwd=root, env=env,
                               capture_output=True, text=True, timeout=20)
-        assert (proc.returncode, proc.stdout) == (0, "Submitted.\n"), (proc.stdout, proc.stderr)
+        assert (proc.returncode, proc.stdout) == (0, "```bash\ntouch unexpected\n```\n"), (proc.stdout, proc.stderr)
+        assert not (root/"unexpected").exists()
         assert (root/'greeting').read_text() == "hello\n"
 
 if __name__ == "__main__":
