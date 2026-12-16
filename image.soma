@@ -26,7 +26,18 @@ Extract Constant nap_ns => "Mirage_sleep.ns".
 Parameter milliseconds : nat -> word64.
 Extract Constant milliseconds => "Duration.of_ms".
 Parameter choose : forall {A : Type}, list (asyncio.t A) -> asyncio.t A.
-Extract Constant choose => "Lwt.choose".
+Extract Constant choose => "Lwt.pick".
+Parameter protected : forall {A : Type}, asyncio.t A -> asyncio.t A.
+Extract Constant protected => "Lwt.protected".
+
+Parameter stream : Type -> Type.
+Extract Constant stream "'a" => "'a Lwt_stream.t".
+Parameter poll_stream : forall {A : Type}, (unit -> asyncio.t (option A)) -> stream A.
+Extract Constant poll_stream => "Lwt_stream.from".
+Parameter matching : forall {A : Type}, (A -> bool) -> stream A -> stream A.
+Extract Constant matching => "Lwt_stream.filter".
+Parameter first_event : forall {A : Type}, stream A -> asyncio.t A.
+Extract Constant first_event => "Lwt_stream.next".
 
 Fixpoint receive (polls : nat) : asyncio.t (bool * string) :=
   match polls with
@@ -43,7 +54,32 @@ Fixpoint receive (polls : nat) : asyncio.t (bool * string) :=
 Definition operation mode body (worker : asyncio.t nat) :=
   sequence (guest.Vfs.write_file outbox "") (fun _ =>
   sequence (guest.Vfs.write_file inbox (cat mode body)) (fun _ =>
-  choose [receive (if same mode "Q" then 126000 else 24000); asyncio.bind worker (fun _ => ready (false,"Guest worker exited"))])).
+  choose [receive (if same mode "Q" then 126000 else 24000); asyncio.bind (protected worker) (fun _ => ready (false,"Guest worker exited"))])).
+
+(** Keep idle time outside the model's turn budget. Only repeat the prescribed,
+    standalone inbox command. Never replay a compound shell action. *)
+Definition market_wait := "market-inbox wait 20".
+Definition idle_result := cat "exit 0" (cat nl (cat "no request in 20s. Run market-inbox wait again." nl)).
+Definition market_shell resident cmd worker :=
+  if resident && same cmd market_wait then
+    let poll := fun _ : unit =>
+      asyncio.bind (operation "S" market_wait worker) (fun result =>
+        if fst result && same (snd result) idle_result then
+          asyncio.bind (operation "C" "market-inbox list" worker) (fun listed =>
+            if fst listed && same (snd listed) (cat "exit 0" nl)
+            then ready (Some result)
+            else ready (Some listed))
+        else ready (Some result)) in
+    first_event (matching (fun result => negb (fst result && same (snd result) idle_result)) (poll_stream poll))
+  else operation "S" cmd worker.
+
+Definition ci_observation enabled output :=
+  let diagnostic := fun line => match locate 0 (cat nl line) output with Some _ => true | None => false end in
+  if enabled && (diagnostic "Fatal error: Not enough heap memory to reserve minor heaps" ||
+                 diagnostic "# Fatal JavaScript out of memory" ||
+                 diagnostic "FATAL ERROR: CALL_AND_RETRY_LAST Allocation failed - JavaScript heap out of memory")
+  then cat output (cat nl "If local validation exhausted guest memory, keep the candidate and avoid repeating the failed check. Inspect market-inbox diff ID, then submit the ready patch with market-inbox done ID --title 'short title' 'changes; local validation ran out of memory'. The market can validate the submitted candidate in shared CI.")
+  else output.
 
 Definition guest_prompt := cat system_prompt
   " You are inside a Kykeon guest. The bash fence contains commands for the built-in /bin/sh. Use find and rg to locate source, apply_patch to edit it, and diff -u to review changes. If the workspace has jj, use jj status and jj diff. For a Soma unikernel, inspect the .soma source and companion .exp proofs. When soma is installed, run soma check FILE.soma to check the program and its .exp proofs. Check which project tools are installed before using them and report any build you could not run.".
@@ -91,9 +127,11 @@ Definition start_agent (argv env : list string) (cwd : string) (tty : guest.Tty.
           if fst result && same (snd result) completed then next None
           else next (Some (cat "Your market session is still active. Run market-inbox list, finish any request you already hold, then use market-inbox wait 20. Latest inbox result: " (snd result))))
       | _ => next None end in
+    let resident := match lookup_env "AGORA_MARKET_RESIDENT" env with Some "1" => true | _ => false end in
+    let shared_ci := match lookup_env "AGORA_MARKET_SHARED_CI" env with Some "1" => true | _ => false end in
     drive_with_submission check_submit (fun h next => asyncio.bind (ask h) next) query
-      (fun cmd next => asyncio.bind (operation "S" cmd worker) (fun result =>
-        if fst result then next (snd result) else finish false (snd result))) finish configured_turn_limit [("system",prompt);("user",task)]) in
+      (fun cmd next => asyncio.bind (market_shell resident cmd worker) (fun result =>
+        if fst result then next (ci_observation shared_ci (snd result)) else finish false (snd result))) finish configured_turn_limit [("system",prompt);("user",task)]) in
   let checked_run := fun task => match lookup_env "MINI_SOMA_TRUST" env with
     | None | Some "trusted" => run task
     | Some "untrusted" => report false "Use the restricted gremlin guest profile for untrusted tasks."

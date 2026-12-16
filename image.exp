@@ -22,3 +22,13 @@ Example exhausted_guest_poll : receive 0 = ready (false, "Guest operation timed 
 Proof.
   We conclude that receive 0 = ready (false, "Guest operation timed out").
 Qed.
+
+Example shared_ci_disabled :
+  let log := cat "exit 1" (cat nl "Fatal error: Not enough heap memory to reserve minor heaps") in
+  ci_observation false log = log.
+Proof. reflexivity. Qed.
+
+Example diagnostic_quoted_in_diff :
+  let log := cat "exit 0" (cat nl "+Fatal error: Not enough heap memory to reserve minor heaps") in
+  ci_observation true log = log.
+Proof. reflexivity. Qed.

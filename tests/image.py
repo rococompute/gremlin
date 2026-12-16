@@ -9,12 +9,14 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 
 project = Path(__file__).resolve().parents[1]
 gateway = os.environ.get("MINI_SOMA_GATEWAY", "192.168.105.1")
 tools = Path(os.environ.get("SOLO5_BIN", Path.home() / ".opam/kykeon/bin"))
 turns = []
 errors = []
+request_id = "1797396542-579f5c2b"
 
 class Broker(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -25,11 +27,25 @@ class Broker(BaseHTTPRequestHandler):
             response = {"requests": []}
         elif self.path.startswith("/v1/wait?"):
             response = {"id": None}
+            if getattr(self.server, "delayed_bid", False) and len(turns) == 1:
+                self.server.wait_polls += 1
+                if self.server.wait_polls == 1:
+                    time.sleep(20)
+                else:
+                    response = {"id": request_id, "kind": "patch",
+                                "seconds_left": 120, "prompt": "Prepare a bid"}
+        elif self.path == f"/v1/checkout/{request_id}.tar":
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                tar.addfile(tarfile.TarInfo("checkout/task.txt"))
+            return self.send_bytes(buf.getvalue())
         elif self.path == "/v1/status":
-            response = {"status": "finished: every agent, as leader, found no more tasks" if len(turns) == 2 else "task 1 [open]"}
+            response = {"status": "finished: every agent, as leader, found no more tasks" if len(turns) == (4 if getattr(self.server, "delayed_bid", False) else 2) else "task 1 [open]"}
         else:
             return self.send_error(404)
-        data = json.dumps(response).encode()
+        self.send_bytes(json.dumps(response).encode())
+
+    def send_bytes(self, data):
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -50,6 +66,20 @@ class Broker(BaseHTTPRequestHandler):
             if turns:
                 assert history[-1]["content"].startswith(expected), history[-1]
             return f"```bash\n{action}\n```"
+        if history[0]["content"] == "delayed bid":
+            if not turns:
+                return "```bash\nmarket-inbox wait 20\n```"
+            if len(turns) == 1:
+                assert "Prepare a bid" in history[-1]["content"], history[-1]
+                return (f"```bash\nmarket-inbox checkout {request_id} /tmp/bid && "
+                        "echo candidate > /tmp/bid/task.txt && "
+                        "echo 'Fatal error: Not enough heap memory to reserve minor heaps'\n```")
+            if len(turns) == 2:
+                assert "market-inbox done ID" in history[-1]["content"], history[-1]
+                return (f"```bash\nmarket-inbox diff {request_id} && "
+                        f"market-inbox done {request_id} --title 'Candidate' 'local checker out of memory'\n```")
+            assert len(turns) == 3 and "handed in" in history[-1]["content"], history[-1]
+            return "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"
         if history[0]["content"] == "resident":
             if turns:
                 assert len(turns) == 1 and "Your market session is still active" in history[-1]["content"]
@@ -77,6 +107,10 @@ class Broker(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if self.path == f"/v1/done/{request_id}":
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                assert "+candidate" in payload["diff"] and payload["note"] == "local checker out of memory"
+                return self.send_bytes(b'{"ok":true}')
             chatgpt = self.path == "/chatgpt/codex/responses"
             assert chatgpt or self.path == "/deepseek/v1/messages"
             assert self.headers["Authorization"] == "Bearer test-cap"
@@ -178,6 +212,13 @@ def main():
             turns.clear()
             log = boot(disk, port, "gremlin resident", boot_args=["--env=AGORA_MARKET_RESIDENT=1"])
             assert "Submitted." in log and len(turns) == 2 and not errors, (log, errors)
+            turns.clear()
+            broker.delayed_bid = True
+            broker.wait_polls = 0
+            log = boot(disk, port, "gremlin 'delayed bid'", boot_args=[
+                "--env=AGORA_MARKET_RESIDENT=1", "--env=AGORA_MARKET_SHARED_CI=1"])
+            assert "Submitted." in log and broker.wait_polls == 2 and not errors, (log, errors)
+            broker.delayed_bid = False
             turns.clear()
             log = boot(disk, port, "gremlin 'shell lifetime'")
             assert "Submitted." in log and len(turns) == 7 and not errors, (log, errors)
