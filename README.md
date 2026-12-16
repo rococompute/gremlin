@@ -153,6 +153,9 @@ guest's `/etc/mini-soma.cap` and pass
 `--env=MINI_SOMA_BROKER=http://GATEWAY:PORT` using the broker's VM-accessible
 address and the matching network allow-list. The guest sends its conversation
 through the broker and runs the shell action after receiving a completed reply.
+Gremlin reads ChatGPT events incrementally, with an 8 MiB limit per event.
+Model calls allow 20 seconds to connect and 10 minutes in total. Curl also
+stops a transfer that stays below one byte per second for 90 seconds.
 A native process using an existing broker can select its capability file with
 `MINI_SOMA_CAP_FILE`. See [Kykeon's broker](https://github.com/rococompute/kykeon/tree/main/broker)
 for route configuration.

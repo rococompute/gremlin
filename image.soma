@@ -43,7 +43,7 @@ Fixpoint receive (polls : nat) : asyncio.t (bool * string) :=
 Definition operation mode body (worker : asyncio.t nat) :=
   sequence (guest.Vfs.write_file outbox "") (fun _ =>
   sequence (guest.Vfs.write_file inbox (cat mode body)) (fun _ =>
-  choose [receive 24000; asyncio.bind worker (fun _ => ready (false,"Guest worker exited"))])).
+  choose [receive (if same mode "Q" then 126000 else 24000); asyncio.bind worker (fun _ => ready (false,"Guest worker exited"))])).
 
 Definition guest_prompt := cat system_prompt
   " You are inside a Kykeon guest. The bash fence contains commands for the built-in /bin/sh. Use find and rg to locate source, apply_patch to edit it, and diff -u to review changes. If the workspace has jj, use jj status and jj diff. For a Soma unikernel, inspect the .soma source and companion .exp proofs. When soma is installed, run soma check FILE.soma to check the program and its .exp proofs. Check which project tools are installed before using them and report any build you could not run.".

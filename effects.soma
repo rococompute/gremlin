@@ -1,5 +1,6 @@
 Import request.
 Import bindings.textlib.
+Import bindings.streaming.
 From Stdlib Require Import Lists.List.
 Import ListNotations.
 Import agent.
@@ -167,47 +168,84 @@ Definition message_text item :=
   then textlib.concat "" (List.map (fun part =>
     if same (text_field "type" part) "output_text" then text_field "text" part else "")
     (json.Basic.Util.to_list (field "content" item))) else "".
-Fixpoint completed_text (lines : list string) : bool * string :=
-  match lines with
-  | [] => (false, "ChatGPT stream ended before completion")
-  | line :: rest =>
-    if Stdlib.Strings.String.prefix "data:" line then
-      let data := textlib.trim (slice 5 (size line) line) in
-      if same data "[DONE]" then (false, "Missing completed ChatGPT response") else
-      let event := json.Basic.from_string data in
-      let kind := text_field "type" event in
-      if same kind "response.completed" then
-        let response := field "response" event in
-        if same (text_field "status" response) "completed" then
-          let answer := textlib.concat "" (List.map message_text (json.Basic.Util.to_list (field "output" response))) in
-          if same answer "" then (false, "Empty ChatGPT response") else (true, answer)
-        else (false, "Incomplete ChatGPT response")
-      else if same kind "response.failed" || same kind "response.incomplete" || same kind "error"
-        then (false, cat "ChatGPT stream: " kind) else completed_text rest
-    else completed_text rest
-  end.
+Definition response_event data : option (bool * string) :=
+  if same data "[DONE]" then Some (false, "Missing completed ChatGPT response") else
+  let event := json.Basic.from_string data in
+  let kind := text_field "type" event in
+  if same kind "response.completed" then
+    let response := field "response" event in
+    if same (text_field "status" response) "completed" then
+      let answer := textlib.concat "" (List.map message_text (json.Basic.Util.to_list (field "output" response))) in
+      Some (if same answer "" then (false,"Empty ChatGPT response") else (true,answer))
+    else Some (false,"Incomplete ChatGPT response")
+  else if same kind "response.failed" || same kind "response.incomplete" || same kind "error"
+    then Some (false,cat "ChatGPT stream: " kind) else None.
+
+(** Curl writes the decoded SSE body to stdout, then a newline and the HTTP
+    code. Drain before waiting for curl: pipe capacity is smaller than a reply.
+    Bound individual events; the stream itself may contain any number. *)
+Definition append_event buffer part :=
+  if Nat.leb (streaming.Buffer.length buffer + size part) 8388608 then streaming.Buffer.add_string buffer part
+  else system.failwith "ChatGPT stream event exceeds 8 MiB".
+Definition stream_response pipe :=
+  let line := streaming.Buffer.create 4096 in
+  let event := streaming.Buffer.create 4096 in
+  let answer := make_cell (@None (bool * string)) in
+  let finish_event := fun _ : unit =>
+    if Nat.eqb (streaming.Buffer.length event) 0 then tt else
+    let data := streaming.Buffer.contents event in
+    sequence (streaming.Buffer.clear event) (fun _ =>
+      match get_cell answer with Some _ => tt | None => set_cell answer (response_event (textlib.trim data)) end) in
+  let finish_line := fun _ : unit =>
+    let value := streaming.Buffer.contents line in
+    sequence (streaming.Buffer.clear line) (fun _ =>
+      if same (textlib.trim value) "" then finish_event tt
+      else if Stdlib.Strings.String.prefix "data:" value then
+        sequence (if Nat.eqb (streaming.Buffer.length event) 0 then tt else append_event event nl)
+          (fun _ => append_event event (slice 5 (size value) value))
+      else tt) in
+  let fix pieces (parts : list string) := match parts with
+    | [] => tt | [last] => append_event line last
+    | part :: rest => sequence (append_event line part) (fun _ =>
+      sequence (finish_line tt) (fun _ => pieces rest)) end in
+  let chunks := streaming.Seq.unfold (fun _ : unit => match Host.sock_read pipe with
+    | (true, (_, ["bytes"; chunk])) => Some (chunk, tt)
+    | (true, (_, ["again"])) => sequence (sleep 0.005%float) (fun _ => Some ("", tt))
+    | (true, (_, ["closed"])) => None
+    | _ => system.failwith "Cannot read model response pipe" end) tt in
+  sequence (streaming.Seq.iter (fun chunk => pieces (textlib.split_on_char (Ascii.ascii_of_nat 10) chunk)) chunks)
+    (fun _ => sequence (finish_event tt) (fun _ =>
+      let code := streaming.Buffer.contents line in
+      if same code "200" then match get_cell answer with
+        | None => (false,"ChatGPT stream ended before completion") | Some result => result end
+      else (false,cat "ChatGPT HTTP " code))).
+
 Definition post (url key body : string) (broker chatgpt : bool) :=
   temporary (fun request => temporary (fun response => temporary (fun config =>
   sequence (write_file request body) (fun _ =>
   sequence (write_file config (cat "header = ""Authorization: Bearer " (cat key (cat """" nl)))) (fun _ =>
     let env := List.filter (fun line => negb (Stdlib.Strings.String.prefix "DEEPSEEK_API_KEY=" line))
       (system.Array.to_list (getenv_all tt)) in
-    match Host.spawn "curl" config "" env ["-q";"-sS";"--max-time";"90";"-K";"-";
+    match Host.spawn "curl" config "" env (["-q";"-sS";"--connect-timeout";"20";"--speed-limit";"1";"--speed-time";"90";"--max-time";"600";"-K";"-";
       "-H";"Content-Type: application/json";"-H";
       if chatgpt then "Accept: text/event-stream" else "anthropic-version: 2023-06-01";
-      "--data-binary";cat "@" request;"-o";response;"-w";"%{http_code}";url] with
+      "--data-binary";cat "@" request] ++ (if chatgpt then ["--no-buffer";"-w";cat nl "%{http_code}"] else ["--max-filesize";"8388608";"-o";response;"-w";"%{http_code}"]) ++ [url]) with
     | (true, (_, [pid; pipe])) =>
       system.Fun.protect (fun _ => sequence (Host.sock_close pipe) (fun _ => tt)) (fun _ =>
+      let aborted := make_cell false in
+      let parsed := if chatgpt then recover (fun _ => stream_response pipe)
+        (fun error => sequence (set_cell aborted true) (fun _ =>
+          sequence (Host.kill_pid pid) (fun _ => (false,system.Printexc.to_string error))))
+        else (false,"") in
       match Host.wait_pid pid with
       | (true, (_, ["exit"; "0"])) =>
-        match Host.sock_read pipe with
+        if chatgpt then parsed else match Host.sock_read pipe with
         | (_, (_, ["bytes"; code])) => if same code "200" then
-            if chatgpt then completed_text (textlib.split_on_char (Ascii.ascii_of_nat 10) (read_file response))
-            else (true,response_text broker (read_file response))
+            if Nat.leb (file_size response) 8388608 then (true,response_text broker (read_file response)) else (false,"DeepSeek response exceeds 8 MiB")
             else (false,cat (if chatgpt then "ChatGPT HTTP " else "DeepSeek HTTP ") (cat code (cat ": " (read_prefix response 500))))
         | _ => (false,"Missing HTTP status")
         end
-      | (_, (_, detail)) => (false, cat "curl: " (textlib.concat " " detail))
+      | (_, (_, detail)) => if get_cell aborted then parsed else (false, cat "curl: " (textlib.concat " " detail))
       end)
     | (_, (_, detail)) => (false,cat "curl: " (textlib.concat " " detail))
     end))))).

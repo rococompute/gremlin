@@ -1,0 +1,14 @@
+Module Buffer.
+  t : Type.
+  create : nat -> t.
+  add_string : t -> string -> unit.
+  contents : t -> string.
+  clear : t -> unit.
+  length : t -> nat.
+End Buffer.
+Module Seq.
+  t : Type -> Type.
+  unfold : forall {A S}, (S -> option (A * S)) -> S -> t A.
+  iter : forall {A}, (A -> unit) -> t A -> unit.
+End Seq.
+OCaml Bind Module "Stdlib".

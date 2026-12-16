@@ -111,6 +111,9 @@ class Broker(BaseHTTPRequestHandler):
                            "content": [{"type": "output_text", "text": answer}]}
                 event = {"type": "response.completed", "response": {"status": "completed", "output": [message]}}
                 body = ("event: response.completed\r\ndata: " + json.dumps(event) + "\r\n\r\n").encode()
+                if history[0]["content"] == "resident" and len(turns) == 1:
+                    delta = b'data: {"type":"response.output_text.delta","delta":"' + b"x" * 8192 + b'"}\r\n\r\n'
+                    body = delta * 288 + body
             else:
                 body = json.dumps({"content": [{"type": "text", "text": answer}]}).encode()
             self.send_response(200)
