@@ -98,7 +98,11 @@ Fixpoint tool_history api n (history : conversation) := match history with
         else ordinary tt
     | _ => ordinary tt end
   end.
+Definition browser_instructions := " You have a paired Chromium browser. Use run_bash to write a .bs file, then run endpoint=$(browser) && bs --endpoint ""$endpoint"" /tmp/test.bs. BrowserScript runs one command per line. Use open URL (or the assigned BROWSER_PREVIEW_URL), wait text SELECTOR, print [text body], fill SELECTOR VALUE, focus SELECTOR, press Enter, click SELECTOR, reload, and expect [text SELECTOR] VALUE. Quote selectors and values containing spaces. For self-contained HTML in the guest, preview /tmp/page.html reads the file directly and supports localStorage across reload in the same script. Report HTML preview and live HTTP verification separately. Run bs --help for supported commands. If browser allocation is pending, retry browser.".
 Definition bash_payload env history :=
+  let history := match env "GREMLIN_BROWSER", history with
+    | Some "1", ("system", policy) :: tail => ("system",cat policy browser_instructions) :: tail
+    | _, _ => history end in
   let policy := quoted (snd (List.hd ("","") history)) in
   match configured_backend env with
   | ChatGPT _ => obj [("model",quoted (match env "MINI_SOMA_OPENAI_MODEL" with Some m => m | None => "gpt-6.2-sol" end));

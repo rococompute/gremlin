@@ -11,7 +11,10 @@ From Corelib Require Import PrimInt63 PrimFloat.
 Require Soma.Host.
 
 Definition shell_path := "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin".
-Definition clean_env (_ : unit) := ["PATH=" ++ shell_path; "HOME=" ++ system.Sys.getcwd tt; "LANG=C"]%str.
+Definition clean_env (_ : unit) := ["PATH=" ++ shell_path; "HOME=" ++ system.Sys.getcwd tt; "LANG=C"]%str ++
+  match system.Sys.getenv_opt "BROWSER_PREVIEW_URL" with
+  | Some url => [cat "BROWSER_PREVIEW_URL=" url]
+  | None => [] end.
 Definition stop_group pid :=
   recover (fun _ => kill (PrimInt63.sub (pid_int 0) (pid_int pid)) system.Sys.sigkill)
           (fun _ => tt).

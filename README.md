@@ -254,6 +254,26 @@ python3 benchmark_kykeon.py --ipv4-only --live 3
 
 The guest build uses Apple Container to compile Soma's extracted OCaml project for Linux arm64. The Kykeon benchmark needs the sibling Kykeon checkout, its built agent image, Solo5's vmnet/HVT tools, and the vmnet gateway. The benchmark CLI accepts alternate paths and a gateway address. Each live invocation creates a private temporary rootfs, starts its own broker, checks the edited guest workspace and tears both down.
 
+## Browser checks
+
+A browser-enabled Kykeon guest gets a paired Chromium instance and the BrowserScript
+client. Gremlin can write a script and run it through its existing shell tool. For
+example, when a running HTTP guest has been assigned as the browser preview:
+
+```sh
+cat > /tmp/check.bs <<EOF
+open $BROWSER_PREVIEW_URL
+wait text h1
+print [location] [text h1]
+EOF
+endpoint=$(browser) && bs --endpoint "$endpoint" /tmp/check.bs
+```
+
+To test a self-contained HTML file directly, start the script with
+`preview /tmp/page.html`. The preview supports form controls, keyboard input
+and browser storage across reloads within the script. Use `open` with the app’s
+served URL to verify the HTTP endpoint. Run `bs --help` for commands and queries.
+
 ## Kept chat over JSONL
 
 Run `./gremlin --mode rpc` from the conversation's workspace. Send one JSON
