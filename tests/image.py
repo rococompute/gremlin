@@ -165,7 +165,14 @@ def main():
             assert "mini-soma.cap" in failure and not turns
             for broker_env in ("KYKEON_DEEPSEEK_BROKER", "MINI_SOMA_BROKER"):
                 turns.clear()
-                log = boot(disk, port, "gremlin 'repair greeting'", broker_env=broker_env)
+                log = boot(disk, port, "gremlin 'repair greeting'", broker_env=broker_env,
+                           boot_args=["--env=GREMLIN_MARKET_TRANSCRIPT=1"])
+                events = [json.loads(line.removeprefix("GREMLIN_EVENT ")) for line in log.partition("----- screen (final) -----")[0].splitlines()
+                          if line.startswith("GREMLIN_EVENT ")]
+                kinds = [event["kind"] for event in events]
+                assert "rejected" in kinds and "submit" in kinds, kinds
+                assert any(event["kind"] == "command" and "echo checked" in event["text"] for event in events)
+                assert any(event["kind"] == "result" and event["text"].startswith("exit 7") for event in events)
                 assert "Submitted." in log and "greeting (11 bytes) -----\nhello-soma\n" in log, log
                 assert len(turns) == 5 and not errors, errors
             turns.clear()

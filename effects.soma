@@ -100,7 +100,13 @@ Fixpoint await_command polls (proc : shell_process) output receipt deadline :=
       let text := result_text (cat (status_text result) "; shell reset") output in sequence (forget_shell proc) (fun _ => text))
     end.
 
-Definition run_shell (path : string) (args : list string) command := timed "shell" (fun _ =>
+(** Market panels consume only visible actions and observations. *)
+Definition market_event kind text := match system.Sys.getenv_opt "GREMLIN_MARKET_TRANSCRIPT" with
+  | Some "1" => system.prerr_endline (cat "GREMLIN_EVENT " (obj
+      [("kind",quoted kind);("text",quoted (excerpt 8192 text))]))
+  | _ => tt end.
+
+Definition perform_shell (path : string) (args : list string) command := timed "shell" (fun _ =>
   recover (fun _ =>
     let proc := match get_cell shell_slot with Some running => running | None => open_shell path args end in
     let file := fun name => cat (shell_dir proc) name in
@@ -141,6 +147,10 @@ Definition isolated_shell (path : string) (args : list string) command := timed 
     cat status (cat nl (read_prefix output 8192))
   end)) (fun error => cat "shell error: " (system.Printexc.to_string error))).
 
+Definition run_shell path args command :=
+  sequence (market_event "command" command) (fun _ =>
+    let output := perform_shell path args command in
+    sequence (market_event "result" output) (fun _ => output)).
 Definition shell := run_shell "/bin/bash" ["bash"; "--noprofile"; "--norc"].
 Definition guest_shell := run_shell "/bin/sh" ["sh"].
 Definition with_shell_cleanup {A : Type} (run : unit -> A) :=
@@ -249,7 +259,7 @@ Definition post (url key body : string) (broker chatgpt : bool) :=
       end)
     | (_, (_, detail)) => (false,cat "curl: " (textlib.concat " " detail))
     end))))).
-Definition query_body (body : string) := timed "model" (fun _ => recover (fun _ =>
+Definition perform_query (body : string) := timed "model" (fun _ => recover (fun _ =>
   match configured_backend system.Sys.getenv_opt with
   | UnknownProvider name => (false, cat "Unknown MINI_SOMA_PROVIDER: " name)
   | ChatGPT None => (false, "Set MINI_SOMA_BROKER to the host ChatGPT broker in the guest")
@@ -268,4 +278,22 @@ Definition query_body (body : string) := timed "model" (fun _ => recover (fun _ 
   else if usable_key key then post url key body (match broker with Some _ => true | None => false end) chatgpt
   else (false, if chatgpt then "Invalid ChatGPT broker capability" else "Invalid DEEPSEEK_API_KEY") end)
   (fun error => (false,system.Printexc.to_string error))).
+Definition query_body (body : string) :=
+  let is_summary := match system.Sys.getenv_opt "GREMLIN_MARKET_TRANSCRIPT" with
+    | Some "1" => recover (fun _ =>
+        let payload := json.Basic.from_string body in
+        let policy := recover (fun _ => text_field "instructions" payload)
+          (fun _ => recover (fun _ => text_field "system" payload)
+            (fun _ => text_field "content" (json.Basic.Util.index 0 (field "messages" payload)) )) in
+        same policy summary_instruction) (fun _ => false)
+    | _ => false end in
+  sequence (market_event (if is_summary then "compacting" else "thinking") "") (fun _ =>
+    let result := perform_query body in
+    let '(ok,reply) := result in
+    sequence (if is_summary then market_event "compacted" ""
+      else if negb ok then market_event "error" reply
+      else match decide reply with
+        | Invalid => market_event "rejected" reply
+        | Submit => market_event "submit" ""
+        | Run _ => tt end) (fun _ => result)).
 Definition query history := query_body (query_payload system.Sys.getenv_opt history).
