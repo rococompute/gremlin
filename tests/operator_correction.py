@@ -17,6 +17,7 @@ def provider():
     messages = payload["messages"]
     state = json.loads(Path("fixture.json").read_text())
     correction = state["correction"]
+    command = None
     if "handoff" in messages[0]["content"]:
         state["summaries"] += 1
         if state["summaries"] == 2:
@@ -24,25 +25,34 @@ def provider():
         else:
             status, result = 200, "Several data batches processed; continue the job."
     else:
-        assert sum(len(m["content"].encode()) for m in messages) < 46000
+        assert sum(len((m.get("content") or "").encode()) for m in messages) < 46000
         status = 200
         if state["phase"] < 2:
             result = "Acknowledged."
         elif state["actions"] < 26:
             state["actions"] += 1
-            result = "```bash\nprintf '%05000d\\n' 1\n```"
+            result = None
+            command = "printf '%05000d\\n' 1"
         elif not Path("destination").exists():
             active = (
                 state["new"]
-                if any(correction in m["content"] for m in messages)
+                if any(correction in (m.get("content") or "") for m in messages)
                 else state["old"]
             )
-            result = "```bash\nprintf %s " + active + " > destination\n```"
+            result = None
+            command = "printf %s " + active + " > destination"
         else:
             result = "Finished."
     Path("fixture.json").write_text(json.dumps(state))
+    message = {"content": result}
+    if command is not None:
+        message["tool_calls"] = [{
+            "id": "fixture",
+            "type": "function",
+            "function": {"name": "run_bash", "arguments": json.dumps({"command": command})},
+        }]
     output = (
-        json.dumps({"choices": [{"message": {"content": result}}]})
+        json.dumps({"choices": [{"message": message}]})
         if status == 200
         else result
     )
